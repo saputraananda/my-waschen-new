@@ -4,6 +4,7 @@ import ProofFilePreview from './ProofFilePreview.jsx';
 import QcCameraModal from './QcCameraModal.jsx';
 import { buildQcPhotoLines, burnQcPhoto } from '../utils/qcPhotoStamp.js';
 import { useAppDialog } from '../context/AppDialogContext.jsx';
+import { paymentProofOptional } from '../utils/authSession.js';
 
 const allowed = (file) => file?.type === 'application/pdf' || /^image\/(jpeg|png|webp)$/.test(file?.type || '');
 
@@ -12,12 +13,14 @@ export default function PaymentProofFields({
   orderNo = 'Bukti Bayar',
   file,
   onFile,
-  label = 'Upload Bukti Pembayaran (Wajib)',
+  label: labelProp,
   stage = 'payment',
   cameraTitle = 'Ambil Foto Bukti Bayar'
 }) {
   const { showAlert } = useAppDialog();
   const [open, setOpen] = useState(false);
+  // Outlet Event: bukti bayar boleh menyusul
+  const label = labelProp || `Upload Bukti Pembayaran ${paymentProofOptional() ? '(Boleh menyusul)' : '(Wajib)'}`;
 
   const accept = async (raw, stamped) => {
     if (!raw) return;

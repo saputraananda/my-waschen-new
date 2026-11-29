@@ -3,7 +3,7 @@ import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { applyTransactionSpendingUpdate } from '../utils/spendingTier.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
-import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl } from '../utils/paymentLog.js';
+import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl, attachProofToPaymentLog, replaceProofFile } from '../utils/paymentLog.js';
 import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
 import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLifecycleStatus, workStatusTabSql } from '../utils/workStatus.js';
 import { consumeServiceBom } from '../utils/inventoryStock.js';
@@ -2107,8 +2107,9 @@ export const settlePaymentBatch = async (req, res) => {
 
     await connection.commit();
 
+    // Bukti lama yang masih dipakai log pembayaran sebelumnya (mis. bukti DP) tidak dihapus
     for (const oldUrl of orphanedProofUrls) {
-      await replaceUploadUrl(oldUrl, paymentProofUrl);
+      await replaceProofFile(myWaschenPool, oldUrl, paymentProofUrl);
     }
 
     emitDashboardRefresh('transaction:updated', {
@@ -2454,7 +2455,7 @@ export const uploadPaymentProof = async (req, res) => {
 
     const proofUrl = buildPaymentProofUrl(path.basename(req.file.filename || req.file.path));
     const [orderRows] = await myWaschenPool.query(
-      'SELECT id, outlet_id, payment_proof_url FROM tr_transaction WHERE id = ? OR order_no = ? LIMIT 1',
+      'SELECT id, outlet_id, payment_status, payment_proof_url FROM tr_transaction WHERE id = ? OR order_no = ? LIMIT 1',
       [id, id]
     );
     if (!orderRows.length) {
@@ -2468,7 +2469,18 @@ export const uploadPaymentProof = async (req, res) => {
       [proofUrl, order.id]
     );
 
-    await replaceUploadUrl(order.payment_proof_url, proofUrl);
+    // Bukti per pembayaran: unggahan sesudah bayar (TTD tunai / bukti nota baru) dipasang ke log pembayarannya.
+    // stage=before_payment = bukti untuk pembayaran berikutnya (disimpan oleh PATCH pembayaran).
+    if (req.query?.stage !== 'before_payment') {
+      await attachProofToPaymentLog(myWaschenPool, {
+        transactionId: order.id,
+        paymentStatus: order.payment_status,
+        oldUrl: order.payment_proof_url,
+        newUrl: proofUrl
+      });
+    }
+    // File lama tetap disimpan bila masih jadi bukti pembayaran sebelumnya (mis. bukti DP)
+    await replaceProofFile(myWaschenPool, order.payment_proof_url, proofUrl);
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
 

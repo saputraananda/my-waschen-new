@@ -6,6 +6,7 @@ import { formatEmployeeName } from '../../utils/FormatName.js';
 import { todayWibISO } from '../../utils/wib.js';
 import { exportDailyReportToExcel } from '../../utils/exportDailyReport.js';
 import { Copy, FileText, Banknote, Check, ChevronDown, FileSpreadsheet } from 'lucide-react';
+import { ProofLink } from '../../components/ImageLightbox.jsx';
 
 export default function DailyReport() {
   const navigate = useNavigate();
@@ -235,9 +236,9 @@ export default function DailyReport() {
                     <span className="font-bold text-slate-600">Setoran Tunai:</span>
                     {s.deposit_proof_url ? (
                       <>
-                        <a href={s.deposit_proof_url} target="_blank" rel="noreferrer" className="text-[#5f1340] font-black underline">
+                        <ProofLink url={s.deposit_proof_url} title="Bukti setoran tunai" className="text-[#5f1340] font-black underline cursor-pointer">
                           Lihat bukti
-                        </a>
+                        </ProofLink>
                         {s.deposit_uploaded_at && (
                           <span className="text-slate-400">
                             {s.deposit_uploaded_by_name ? `${formatEmployeeName(s.deposit_uploaded_by_name)} · ` : ''}{fmtTime(s.deposit_uploaded_at)}

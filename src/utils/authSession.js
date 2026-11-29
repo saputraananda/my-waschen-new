@@ -275,3 +275,15 @@ export function isDropPointOutletActive() {
 export function getCompanyId() {
   return localStorage.getItem('companyId') || '';
 }
+
+/**
+ * Outlet Event (mst_outlet.is_event): bukti pembayaran non-tunai BOLEH MENYUSUL saat buat nota / pelunasan
+ * (transaksi dibuat di depan customer, bukti diunggah belakangan dari Detail Transaksi).
+ * Mengacu ke outlet aktif POS.
+ */
+export function paymentProofOptional(outletId = localStorage.getItem('activeOutletId')) {
+  if (!outletId) return false;
+  const flags = getOutletFlags(outletId);
+  if (flags && flags.is_event === 1) return true;
+  return getEventOutlets().some((o) => String(o.id) === String(outletId) && Number(o.is_event ?? 1) === 1);
+}

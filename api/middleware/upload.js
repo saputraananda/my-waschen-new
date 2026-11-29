@@ -244,11 +244,75 @@ export async function verifyUploadContents(req, res, next) {
   }
 }
 
-/** Bukti pembayaran → {UPLOAD_BASE_DIR}/assets/payment_receipt */
-export const uploadPaymentReceipt = createUploader(PAYMENT_RECEIPT_SUBDIR, {
+/**
+ * Kompres foto hasil unggah (bukan PDF) supaya server tidak berat: sisi terpanjang maks 1600px,
+ * Tetap tajam untuk teks bukti transfer: lebar maks 1600px / tinggi maks 2800px (screenshot HP panjang),
+ * JPEG mozjpeg q85 tanpa chroma subsampling (4:4:4) supaya huruf tidak buram; kualitas hanya turun
+ * sedikit (min q75) bila masih > 1 MB. File < 1 MB dengan ukuran wajar dibiarkan apa adanya.
+ * Bila sharp tidak tersedia / gagal, file asli dipakai apa adanya.
+ */
+const COMPRESS_TARGET_BYTES = 1024 * 1024;
+let sharpLib;
+async function loadSharp() {
+  if (sharpLib === undefined) {
+    try { sharpLib = (await import('sharp')).default; } catch { sharpLib = null; }
+  }
+  return sharpLib;
+}
+
+export async function compressImageFile(file, { maxWidth = 1600, maxHeight = 2800, skipBelowBytes = COMPRESS_TARGET_BYTES } = {}) {
+  if (!file?.path || !/^image\/(jpeg|jpg|png|webp)$/i.test(file.mimetype || '')) return file;
+  const sharp = await loadSharp();
+  if (!sharp) return file;
+  try {
+    const input = await fs.promises.readFile(file.path);
+    const meta = await sharp(input).metadata();
+    const fitsSize = (meta.width || 0) <= maxWidth && (meta.height || 0) <= maxHeight;
+    if (input.length < skipBelowBytes && fitsSize) return file;
+
+    let out = null;
+    for (const [scale, quality] of [[1, 85], [1, 80], [1, 75], [0.85, 75]]) {
+      out = await sharp(input)
+        .rotate() // ikuti orientasi EXIF kamera HP
+        .resize({ width: Math.round(maxWidth * scale), height: Math.round(maxHeight * scale), fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#ffffff' }) // PNG transparan → latar putih
+        .jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:4:4' })
+        .toBuffer();
+      if (out.length <= COMPRESS_TARGET_BYTES) break;
+    }
+    if (!out || out.length >= input.length) return file;
+
+    const dir = path.dirname(file.path);
+    const base = path.basename(file.filename || file.path, path.extname(file.filename || file.path));
+    const newName = `${base}.jpg`;
+    const newPath = path.join(dir, newName);
+    await fs.promises.writeFile(newPath, out);
+    // Hapus file asli hanya bila namanya beda (asli .jpg → ditimpa di tempat)
+    if (path.resolve(newPath) !== path.resolve(file.path)) await fs.promises.unlink(file.path).catch(() => {});
+    file.path = newPath;
+    file.filename = newName;
+    file.mimetype = 'image/jpeg';
+    file.size = out.length;
+  } catch (err) {
+    console.warn('[upload] kompres foto gagal, pakai file asli:', err?.message || err);
+  }
+  return file;
+}
+
+/** Bungkus middleware multer: setelah file tersimpan, foto dikompres. */
+export function withImageCompression(multerMiddleware, options) {
+  return (req, res, next) => multerMiddleware(req, res, async (err) => {
+    if (err) return next(err);
+    if (req.file) await compressImageFile(req.file, options);
+    return next();
+  });
+}
+
+/** Bukti pembayaran → {UPLOAD_BASE_DIR}/assets/payment_receipt (foto dikompres maks ~1 MB) */
+export const uploadPaymentReceipt = withImageCompression(createUploader(PAYMENT_RECEIPT_SUBDIR, {
   fileTypes: /jpeg|jpg|png|webp|pdf/,
   maxFileSize: 5 * 1024 * 1024
-}).single('proof');
+}).single('proof'));
 
 export const uploadPettyCashEvidence = createUploader(PETTY_CASH_EVIDENCE_SUBDIR, {
   fileTypes: /jpeg|jpg|png|webp|pdf/,

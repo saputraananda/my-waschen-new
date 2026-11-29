@@ -8,7 +8,10 @@ import { getOutletFlags } from '../utils/dropPointOutlet.js';
 import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
 import {
   insertPaymentLog,
-  buildPaymentProofUrl
+  buildPaymentProofUrl,
+  attachProofToPaymentLog,
+  replaceProofFile,
+  isProofUsedByLog
 } from '../utils/paymentLog.js';
 import { uploadPaymentReceipt, replaceUploadUrl, safeUnlinkAbsPath, safeUnlinkUploadUrl } from '../middleware/upload.js';
 
@@ -90,7 +93,7 @@ export const uploadPaymentProof = async (req, res) => {
 
     const proofUrl = buildPaymentProofUrl(path.basename(req.file.filename || req.file.path));
     const [orderRows] = await myWaschenPool.query(
-      'SELECT id, outlet_id, payment_proof_url FROM tr_transaction WHERE id = ? OR order_no = ? LIMIT 1',
+      'SELECT id, outlet_id, payment_status, payment_proof_url FROM tr_transaction WHERE id = ? OR order_no = ? LIMIT 1',
       [id, id]
     );
     if (!orderRows.length) {
@@ -104,7 +107,18 @@ export const uploadPaymentProof = async (req, res) => {
       [proofUrl, order.id]
     );
 
-    await replaceUploadUrl(order.payment_proof_url, proofUrl);
+    // Bukti per pembayaran: unggahan sesudah bayar (TTD tunai / bukti nota baru) dipasang ke log pembayarannya.
+    // stage=before_payment = bukti untuk pembayaran berikutnya (disimpan oleh PATCH pembayaran).
+    if (req.query?.stage !== 'before_payment') {
+      await attachProofToPaymentLog(myWaschenPool, {
+        transactionId: order.id,
+        paymentStatus: order.payment_status,
+        oldUrl: order.payment_proof_url,
+        newUrl: proofUrl
+      });
+    }
+    // File lama tetap disimpan bila masih jadi bukti pembayaran sebelumnya (mis. bukti DP)
+    await replaceProofFile(myWaschenPool, order.payment_proof_url, proofUrl);
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
 
@@ -136,11 +150,47 @@ export const deletePaymentProof = async (req, res) => {
     }
 
     const order = orderRows[0];
+
+    // Hapus bukti SATU pembayaran (galeri bukti per pembayaran di Detail Transaksi)
+    const logId = Number(req.query?.logId) || null;
+    if (logId) {
+      const [logRows] = await myWaschenPool.query(
+        'SELECT id, payment_proof_url FROM tr_payment_log WHERE id = ? AND transaction_id = ? LIMIT 1',
+        [logId, order.id]
+      );
+      const url = logRows[0]?.payment_proof_url;
+      if (!url) return res.status(404).json({ success: false, message: 'Bukti pembayaran tidak ditemukan' });
+      await myWaschenPool.query('UPDATE tr_payment_log SET payment_proof_url = NULL WHERE id = ?', [logId]);
+      if (order.payment_proof_url === url) {
+        // Bukti di nota = bukti terakhir yang masih ada
+        const [[latest]] = await myWaschenPool.query(
+          `SELECT payment_proof_url FROM tr_payment_log
+           WHERE transaction_id = ? AND payment_proof_url IS NOT NULL AND payment_proof_url <> ''
+           ORDER BY id DESC LIMIT 1`,
+          [order.id]
+        );
+        await myWaschenPool.query(
+          'UPDATE tr_transaction SET payment_proof_url = ?, updated_at = NOW() WHERE id = ?',
+          [latest?.payment_proof_url || null, order.id]
+        );
+      }
+      if (!(await isProofUsedByLog(myWaschenPool, url))) await safeUnlinkUploadUrl(url);
+      emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
+      return res.status(200).json({ success: true, message: 'Bukti pembayaran dihapus' });
+    }
+
     await myWaschenPool.query(
       'UPDATE tr_transaction SET payment_proof_url = NULL, updated_at = NOW() WHERE id = ?',
       [order.id]
     );
-    if (order.payment_proof_url) await safeUnlinkUploadUrl(order.payment_proof_url);
+    if (order.payment_proof_url) {
+      // Bukti dihapus → lepas juga dari log pembayaran nota ini
+      await myWaschenPool.query(
+        'UPDATE tr_payment_log SET payment_proof_url = NULL WHERE transaction_id = ? AND payment_proof_url = ?',
+        [order.id, order.payment_proof_url]
+      );
+      if (!(await isProofUsedByLog(myWaschenPool, order.payment_proof_url))) await safeUnlinkUploadUrl(order.payment_proof_url);
+    }
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
     return res.status(200).json({ success: true, message: 'Bukti pembayaran dihapus' });
@@ -166,8 +216,11 @@ export const updateTransactionPayment = async (req, res) => {
       paymentProofUrl,
       notes,
       cashierEmployeeId,
-      paidDate
+      paidDate,
+      // true = bayar sebagian (cicil/DP susulan): nominal < sisa tagihan, status jadi DP
+      partial
     } = req.body;
+    const isPartial = partial === true || partial === 'true' || partial === 1 || partial === '1';
 
     await connection.beginTransaction();
 
@@ -210,13 +263,25 @@ export const updateTransactionPayment = async (req, res) => {
     const requested = additionalAmount === undefined || additionalAmount === null
       ? remaining
       : Math.round((parseFloat(additionalAmount) || 0) * 100) / 100;
-    if (Math.abs(requested - remaining) > 0.009) {
+    if (isPartial) {
+      // Bayar sebagian: wajib > 0 dan < sisa tagihan (kelebihan bayar tetap lewat Refund)
+      if (!(requested > 0) || requested >= remaining - 0.009) {
+        await connection.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Nominal bayar sebagian harus lebih dari Rp 0 dan kurang dari sisa tagihan Rp ${remaining.toLocaleString('id-ID')}`
+        });
+      }
+    } else if (Math.abs(requested - remaining) > 0.009) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
         message: `Nominal pelunasan harus sama dengan sisa tagihan Rp ${remaining.toLocaleString('id-ID')}`
       });
     }
+    const payNow = isPartial ? requested : remaining;
+    const newPaid = Math.round((currentPaid + payNow) * 100) / 100;
+    const newRemaining = Math.round(Math.max(0, grandTotal - newPaid) * 100) / 100;
 
     const paid = await resolvePaidAt(connection, { paidDate, transactionIds: [order.id] });
     if (paid.error) {
@@ -227,11 +292,11 @@ export const updateTransactionPayment = async (req, res) => {
     const method = paymentMethod || order.payment_method || 'Tunai';
     const settlerId = cashierEmployeeId || order.cashier_employee_id || null;
 
-    // Saldo Member: potong sisa tagihan dari saldo; metode lain tidak mengubah saldo.
+    // Saldo Member: potong nominal yang dibayar dari saldo; metode lain tidak mengubah saldo.
     const depositResult = await applyDepositOnPayment(connection, {
       customerId: order.customer_id,
       orderNo: order.order_no,
-      grandTotal: remaining,
+      grandTotal: payNow,
       paymentMethod: method,
       outletId: order.outlet_id,
       cashierEmployeeId: settlerId
@@ -239,16 +304,33 @@ export const updateTransactionPayment = async (req, res) => {
 
     await insertPaymentLog(connection, {
       transactionId: order.id,
-      logType: currentPaid <= 0 ? 'Lunas' : 'Pelunasan',
-      amount: remaining,
+      logType: isPartial ? 'DP' : (currentPaid <= 0 ? 'Lunas' : 'Pelunasan'),
+      amount: payNow,
       paymentMethod: method,
       paymentProofUrl: paymentProofUrl || null,
-      notes: (notes || `Pelunasan nota ${order.order_no}`) + backdateNote(paid),
+      notes: (notes || (isPartial
+        ? `Bayar sebagian nota ${order.order_no} (sisa Rp ${newRemaining.toLocaleString('id-ID')})`
+        : `Pelunasan nota ${order.order_no}`)) + backdateNote(paid),
       cashierEmployeeId: settlerId
     });
 
     const proofUrl = paymentProofUrl || order.payment_proof_url;
 
+    if (isPartial) {
+      // Masih ada sisa: status DP, belum ada settled_* (diisi saat lunas)
+      await connection.query(
+        `UPDATE tr_transaction SET
+           payment_status = 'DP',
+           payment_method = ?,
+           paid_amount = ?,
+           change_amount = 0,
+           payment_proof_url = ?,
+           paid_at = ${paid.sql},
+           updated_at = NOW()
+         WHERE id = ?`,
+        [method, newPaid, proofUrl, ...paid.params, order.id]
+      );
+    } else {
     await connection.query(
       `UPDATE tr_transaction SET
          payment_status = 'Lunas',
@@ -263,6 +345,7 @@ export const updateTransactionPayment = async (req, res) => {
        WHERE id = ?`,
       [method, grandTotal, proofUrl, ...paid.params, settlerId, ...paid.params, order.id]
     );
+    }
 
     await connection.commit();
 
@@ -280,21 +363,24 @@ export const updateTransactionPayment = async (req, res) => {
     }
 
     // Hapus file bukti lama jika diganti URL baru
+    // Bukti pembayaran sebelumnya (mis. bukti DP) tetap disimpan karena dipakai log-nya
     if (proofUrl && order.payment_proof_url && proofUrl !== order.payment_proof_url) {
-      await replaceUploadUrl(order.payment_proof_url, proofUrl);
+      await replaceProofFile(myWaschenPool, order.payment_proof_url, proofUrl);
     }
 
     return res.status(200).json({
       success: true,
-      message: `Pembayaran nota ${order.order_no} diperbarui (Lunas)`,
+      message: isPartial
+        ? `Pembayaran sebagian nota ${order.order_no} tersimpan (sisa Rp ${newRemaining.toLocaleString('id-ID')})`
+        : `Pembayaran nota ${order.order_no} diperbarui (Lunas)`,
       data: {
         transactionId: order.id,
         orderNo: order.order_no,
-        paymentStatus: 'Lunas',
+        paymentStatus: isPartial ? 'DP' : 'Lunas',
         paymentMethod: method,
-        paidAmount: grandTotal,
+        paidAmount: isPartial ? newPaid : grandTotal,
         changeAmount: 0,
-        remaining: 0,
+        remaining: isPartial ? newRemaining : 0,
         paymentProofUrl: proofUrl,
         depositDelta: depositResult?.depositDelta || 0
       }

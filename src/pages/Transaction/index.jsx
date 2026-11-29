@@ -42,6 +42,7 @@ import { formatRupiah, parseRupiah } from '../../utils/FormatRupiah.js';
 import { hasCustomerAddress } from '../../utils/NormalizePhone.js';
 import { useAppDialog } from '../../context/AppDialogContext.jsx';
 import { useShift } from '../../context/ShiftContext.jsx';
+import { paymentProofOptional } from '../../utils/authSession.js';
 
 // Promo List (mst_promo)
 const PROMO_FALLBACK = [
@@ -940,7 +941,8 @@ export default function TransactionPage() {
     const paidAmountNum = parseRupiah(paidAmountInput);
     const isOutstanding = paymentStatus === 'Outstanding';
     const isCash = mainCategory === 'Tunai';
-    if (!isOutstanding && !isCash && !isMemberBalanceMethod && !paymentProofFile) {
+    // Outlet Event: bukti bayar boleh menyusul (diunggah dari Detail Transaksi)
+    if (!isOutstanding && !isCash && !isMemberBalanceMethod && !paymentProofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib dilampirkan, kecuali nota outstanding.',

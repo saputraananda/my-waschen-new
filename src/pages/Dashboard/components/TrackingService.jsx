@@ -29,6 +29,7 @@ import { NOTA_QUEUE_TABS, matchesNotaQueueTab, getNotaQueueLabel } from '../../.
 import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
+import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
 import TransactionBarcodeCard from '../../../components/TransactionBarcodeCard.jsx';
 import ModalLacakNota from '../../../components/ModalLacakNota.jsx';
 import ChangeFulfillmentModal from '../../../components/ChangeFulfillmentModal.jsx';
@@ -36,6 +37,8 @@ import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import { useShiftOptional } from '../../../context/ShiftContext.jsx';
 import DateModeFilter from '../../../components/DateModeFilter.jsx';
 import { passesDateModeFilter, formatDateKeyId, getOrderDateKey } from '../../../utils/dateCutoffFilter.js';
+import { paymentProofOptional } from '../../../utils/authSession.js';
+import { ProofLink } from '../../../components/ImageLightbox.jsx';
 import {
   sendCustomerNotaWhatsAppFromOrder,
   describeCustomerNotaWaResult
@@ -85,6 +88,9 @@ export default function TrackingService({
   const [crossBankOutletId, setCrossBankOutletId] = useState(1);
   const [paymentForm, setPaymentForm] = useState({ notes: '' });
   const [paidDate, setPaidDate] = useState('');
+  // Lunas (dikunci = sisa) atau Bayar Sebagian (DP susulan)
+  const [payMode, setPayMode] = useState(PAY_MODE_FULL);
+  const [payAmountText, setPayAmountText] = useState('');
   const [proofFile, setProofFile] = useState(null);
   const [cashProof, setCashProof] = useState(null);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
@@ -201,6 +207,8 @@ export default function TrackingService({
     setCrossBankOutletId(1);
     setPaymentForm({ notes: '' });
     setPaidDate('');
+    setPayMode(PAY_MODE_FULL);
+    setPayAmountText('');
     setProofFile(null);
     setIsLoadingPayment(true);
     try {
@@ -245,12 +253,17 @@ export default function TrackingService({
       showAlert({ title: 'Sudah Lunas', message: 'Nota ini sudah lunas.', type: 'error' });
       return;
     }
-    if (mainCategory !== 'Tunai' && !proofFile) {
+    if (mainCategory !== 'Tunai' && !proofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.',
         type: 'warning'
       });
+      return;
+    }
+    const payCheck = resolvePayAmount(payMode, payAmountText, remainingOf(paymentModalOrder));
+    if (payCheck.error) {
+      showAlert({ title: 'Nominal Belum Sesuai', message: payCheck.error, type: 'warning' });
       return;
     }
     setShowPayPinModal(true);
@@ -294,6 +307,7 @@ export default function TrackingService({
   const handleSubmitPaymentUpdate = async (cashierEmployeeId) => {
     if (!paymentModalOrder) return;
     const addAmount = remainingOf(paymentModalOrder);
+    const payPlan = resolvePayAmount(payMode, payAmountText, addAmount);
     const resolvedCashierId = Number(cashierEmployeeId);
     if (!resolvedCashierId) {
       showAlert({
@@ -336,17 +350,18 @@ export default function TrackingService({
       if (proofFile && mainCategory !== 'Tunai') {
         const fd = new FormData();
         fd.append('proof', proofFile);
-        const up = await axios.post(`/api/history/transactions/${txnId}/payment-proof`, fd, {
+        const up = await axios.post(`/api/history/transactions/${txnId}/payment-proof?stage=before_payment`, fd, {
           headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }
         });
         proofUrl = up.data?.data?.paymentProofUrl || proofUrl;
       }
 
       const res = await axios.patch(`/api/history/transactions/${txnId}/payment`, {
-        additionalAmount: addAmount,
+        additionalAmount: payPlan.amount,
+        partial: payPlan.partial,
         paymentMethod: resolvedMethod,
         paymentProofUrl: proofUrl,
-        notes: paymentForm.notes || `Pelunasan nota ${paymentModalOrder.id}`,
+        notes: paymentForm.notes || (payPlan.partial ? null : `Pelunasan nota ${paymentModalOrder.id}`),
         cashierEmployeeId: resolvedCashierId,
         paidDate: paidDatePayload(paidDate)
       });
@@ -1018,14 +1033,13 @@ export default function TrackingService({
                   {(paymentDetail?.order?.payment_proof_url || paymentModalOrder.paymentProofUrl) && (
                     <div className="p-3 bg-slate-50 border border-[#e0e0e0] rounded-xl">
                       <span className="text-[10px] font-bold text-slate-400 block mb-1">Bukti Pembayaran Terakhir</span>
-                      <a
-                        href={paymentDetail?.order?.payment_proof_url || paymentModalOrder.paymentProofUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-bold text-[#5f1340] hover:underline"
+                      <ProofLink
+                        url={paymentDetail?.order?.payment_proof_url || paymentModalOrder.paymentProofUrl}
+                        title="Bukti pembayaran terakhir"
+                        className="text-[11px] font-bold text-[#5f1340] hover:underline cursor-pointer"
                       >
                         Lihat bukti pembayaran
-                      </a>
+                      </ProofLink>
                     </div>
                   )}
 
@@ -1066,21 +1080,17 @@ export default function TrackingService({
                         outlets={outlets}
                         paymentMethods={paymentMethods}
                         selectedCustomer={paymentModalOrder}
-                        grandTotal={paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
+                        grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
                       />
                       <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={paymentModalOrder.rawDate} />
 
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                          Nominal Pelunasan (Rp)
-                        </label>
-                        <div className="w-full px-4 py-2.5 bg-slate-50 border border-[#e0e0e0] rounded-xl text-sm font-black text-[#313030]">
-                          Rp {remainingOf(paymentModalOrder).toLocaleString('id-ID')}
-                        </div>
-                        <p className="text-[10px] text-slate-500 font-medium mt-1">
-                          Terkunci sesuai sisa tagihan. Kelebihan bayar diajukan lewat aksi Refund di Riwayat.
-                        </p>
-                      </div>
+                      <PaymentAmountField
+                        remaining={remainingOf(paymentModalOrder)}
+                        mode={payMode}
+                        onModeChange={(m) => { setPayMode(m); setPayAmountText(''); }}
+                        amount={payAmountText}
+                        onAmountChange={setPayAmountText}
+                      />
 
                       <div>
                         <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">

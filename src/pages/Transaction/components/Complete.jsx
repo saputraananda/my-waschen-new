@@ -24,6 +24,7 @@ import { formatName, formatEmployeeName } from '../../../utils/FormatName.js';
 import { useShift } from '../../../context/ShiftContext.jsx';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import { sendCustomerNotaWhatsApp, describeCustomerNotaWaResult } from '../../../utils/customerNotaWhatsApp.js';
+import { paymentProofOptional } from '../../../utils/authSession.js';
 
 const paymentBadge = (status) => {
   if (status === 'Lunas') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
@@ -244,7 +245,7 @@ export default function Complete() {
             {isCash && (
               <div className="rounded-2xl border border-[#e0e0e0] bg-white p-4">
                 <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 mb-2">
-                  Bukti Pembayaran Tunai {proofDone ? '' : '(Wajib)'}
+                  Bukti Pembayaran Tunai {proofDone ? '' : paymentProofOptional() ? '(Boleh menyusul)' : '(Wajib)'}
                 </p>
                 {!proofDone && (
                   <p className="mb-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold leading-snug text-amber-800">

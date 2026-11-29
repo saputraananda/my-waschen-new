@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Inbox, Search, X } from 'lucide-react';
+import { ProofLink } from '../../../components/ImageLightbox.jsx';
 
 const authCfg = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
 
@@ -55,9 +56,9 @@ function DocLink({ doc }) {
   const href = fileUrl(doc.file_path);
   if (!href) return null;
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="block text-xs font-bold text-[#5f1340] hover:underline truncate">
+    <ProofLink url={href} title={doc.original_name || 'Dokumen'} className="block text-left text-xs font-bold text-[#5f1340] hover:underline truncate cursor-pointer">
       {doc.original_name || 'Dokumen'}
-    </a>
+    </ProofLink>
   );
 }
 

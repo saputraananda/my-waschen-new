@@ -15,6 +15,7 @@ import { getBankAccountForOutlet, getAllBankAccounts, OUTLET_BANK_ACCOUNTS } fro
 import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
+import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
 import TransactionBarcodeCard from '../../../components/TransactionBarcodeCard.jsx';
 import ItemPhotosField from '../../../components/ItemPhotosField.jsx';
 import ChangeFulfillmentModal from '../../../components/ChangeFulfillmentModal.jsx';
@@ -22,6 +23,7 @@ import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import CleanoxItemsPanel from './CleanoxItemsPanel.jsx';
 import WhatsAppPhoneLink from '../../../components/WhatsAppPhoneLink.jsx';
 import { getNotaPricing, isExpressRow, itemExtrasFromRow, orderExtrasFromRow, itemParfumeLabel, hasItemParfume } from '../../../utils/notaPricing.js';
+import { paymentProofOptional } from '../../../utils/authSession.js';
 import {
   CheckCircle2,
   ChevronDown,
@@ -40,7 +42,8 @@ import {
   Truck,
   Trash2,
   Loader2,
-  Clock
+  Clock,
+  FileText
 } from 'lucide-react';
 import {
   sendCustomerNotaWhatsAppFromOrder,
@@ -74,6 +77,8 @@ export default function DetailTransaction() {
   const [order, setOrder] = useState(null);
   const [items, setItems] = useState([]);
   const [cleanoxItems, setCleanoxItems] = useState([]);
+  // Riwayat pembayaran nota (DP, cicilan, pelunasan) untuk kartu Kasir / Pelunasan
+  const [payHistory, setPayHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [expandedItemId, setExpandedItemId] = useState(null);
   const [workStatusOptions, setWorkStatusOptions] = useState(DEFAULT_WORK_STATUSES);
@@ -100,9 +105,13 @@ export default function DetailTransaction() {
     notes: ''
   });
   const [paidDate, setPaidDate] = useState('');
+  // Lunas (dikunci = sisa) atau Bayar Sebagian (DP susulan)
+  const [payMode, setPayMode] = useState(PAY_MODE_FULL);
+  const [payAmountText, setPayAmountText] = useState('');
   const [proofFile, setProofFile] = useState(null);
   const [proofBusy, setProofBusy] = useState(false);
-  const [proofOpen, setProofOpen] = useState(false);
+  // Pratinjau bukti (foto/PDF) dalam modal, bukan tab baru: { url, title }
+  const [proofView, setProofView] = useState(null);
   const [cashProof, setCashProof] = useState(null);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [isLoadingPayment, setIsLoadingPayment] = useState(false);
@@ -208,6 +217,14 @@ export default function DetailTransaction() {
       setItems(mapItems(raw.items, mapped.isDelivery));
       setCleanoxItems(raw.cleanoxItems || []);
       document.title = `Detail ${mapped.id} | Waschen Laundry`;
+
+      axios.get(`/api/history/transactions/${raw.id}/payments`, { timeout: 20000 })
+        .then((pRes) => {
+          const logs = pRes.data?.data?.logs || [];
+          setPayHistory(logs.filter((l) => ['DP', 'Lunas', 'Pelunasan', 'Dibatalkan'].includes(l.log_type)
+            && (parseFloat(l.amount) || 0) > 0));
+        })
+        .catch(() => setPayHistory([]));
 
       // Fetch outstanding notes for the same customer (by customer_id, bukan nama/HP longgar)
       if (raw.customer_id) {
@@ -362,6 +379,8 @@ export default function DetailTransaction() {
       notes: ''
     });
     setPaidDate('');
+    setPayMode(PAY_MODE_FULL);
+    setPayAmountText('');
     setProofFile(null);
     setIsLoadingPayment(true);
     try {
@@ -415,12 +434,17 @@ export default function DetailTransaction() {
       showToast('Sudah Lunas', 'Tidak ada sisa tagihan.', 'error');
       return;
     }
-    if (mainCategory !== 'Tunai' && mainCategory !== 'Potong Saldo Member' && !proofFile) {
+    if (mainCategory !== 'Tunai' && mainCategory !== 'Potong Saldo Member' && !proofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.',
         type: 'warning'
       });
+      return;
+    }
+    const payCheck = resolvePayAmount(payMode, payAmountText, lockedPayAmount());
+    if (payCheck.error) {
+      showToast('Nominal Belum Sesuai', payCheck.error, 'error');
       return;
     }
     setShowPayPinModal(true);
@@ -450,6 +474,7 @@ export default function DetailTransaction() {
   const handleSubmitPaymentUpdate = async (cashierEmployeeId) => {
     if (!order) return;
     const addAmount = lockedPayAmount();
+    const payPlan = resolvePayAmount(payMode, payAmountText, addAmount);
     const resolvedCashierId = Number(cashierEmployeeId);
     if (!resolvedCashierId) {
       showToast('PIN Tidak Valid', 'Identitas kasir dari PIN tidak ditemukan.', 'error');
@@ -471,7 +496,7 @@ export default function DetailTransaction() {
       if (proofFile && mainCategory !== 'Tunai') {
         const fd = new FormData();
         fd.append('proof', proofFile);
-        const up = await axios.post(`/api/history/transactions/${order.dbId}/payment-proof`, fd, {
+        const up = await axios.post(`/api/history/transactions/${order.dbId}/payment-proof?stage=before_payment`, fd, {
           headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }
         });
         proofUrl = up.data?.data?.paymentProofUrl || proofUrl;
@@ -487,10 +512,11 @@ export default function DetailTransaction() {
       });
 
       const res = await axios.patch(`/api/history/transactions/${order.dbId}/payment`, {
-        additionalAmount: addAmount,
+        additionalAmount: payPlan.amount,
+        partial: payPlan.partial,
         paymentMethod: resolvedPaymentMethod,
         paymentProofUrl: proofUrl,
-        notes: paymentForm.notes || `Pelunasan nota ${order.id}`,
+        notes: paymentForm.notes || (payPlan.partial ? null : `Pelunasan nota ${order.id}`),
         cashierEmployeeId: resolvedCashierId,
         paidDate: paidDatePayload(paidDate)
       });
@@ -528,6 +554,14 @@ export default function DetailTransaction() {
       });
       const url = up.data?.data?.paymentProofUrl || null;
       if (url) setOrder((prev) => (prev ? { ...prev, paymentProofUrl: url } : prev));
+      // Bukti menempel ke pembayarannya → muat ulang riwayat pembayaran
+      axios.get(`/api/history/transactions/${order.dbId || order.id}/payments`)
+        .then((pRes) => {
+          const logs = pRes.data?.data?.logs || [];
+          setPayHistory(logs.filter((l) => ['DP', 'Lunas', 'Pelunasan', 'Dibatalkan'].includes(l.log_type)
+            && (parseFloat(l.amount) || 0) > 0));
+        })
+        .catch(() => {});
     } catch (err) {
       showToast('Gagal Upload', err.response?.data?.message || 'Gagal upload bukti pembayaran', 'error');
     } finally {
@@ -535,11 +569,11 @@ export default function DetailTransaction() {
     }
   };
 
-  const removeDetailProof = async () => {
-    if (!order?.paymentProofUrl || proofBusy) return;
+  const removeDetailProof = async (entry) => {
+    if (!entry?.url || proofBusy) return;
     const ok = await showConfirm({
       title: 'Hapus Bukti Pembayaran',
-      message: 'Foto ini akan dihapus dari nota dan dari server.',
+      message: `Bukti ${entry.label} akan dihapus dari nota dan dari server.`,
       confirmLabel: 'Hapus',
       variant: 'danger'
     });
@@ -547,9 +581,10 @@ export default function DetailTransaction() {
     setProofBusy(true);
     try {
       await axios.delete(`/api/history/transactions/${order.dbId || order.id}/payment-proof`, {
+        params: entry.logId ? { logId: entry.logId } : undefined,
         headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }
       });
-      setOrder((prev) => (prev ? { ...prev, paymentProofUrl: null } : prev));
+      fetchDetail();
     } catch (err) {
       showToast('Gagal Hapus', err.response?.data?.message || 'Gagal menghapus bukti pembayaran', 'error');
     } finally {
@@ -642,6 +677,34 @@ export default function DetailTransaction() {
   };
 
   const paymentStatus = normalizePaymentStatus(order?.paymentStatus);
+  // Galeri bukti: satu bukti per pembayaran (tr_payment_log) + bukti nota lama yang belum tertaut ke log
+  const proofGallery = (() => {
+    const fmtRp = (v) => `Rp ${(parseFloat(v) || 0).toLocaleString('id-ID')}`;
+    const list = payHistory
+      .filter((l) => l.payment_proof_url)
+      .map((l) => ({
+        key: `log-${l.id}`,
+        logId: l.id,
+        url: l.payment_proof_url,
+        label: l.log_type,
+        voided: l.log_type === 'Dibatalkan',
+        amount: fmtRp(l.amount),
+        date: l.created_at ? formatDateId(l.created_at) : ''
+      }));
+    if (order?.paymentProofUrl && !list.some((p) => p.url === order.paymentProofUrl)) {
+      const lastActive = [...payHistory].reverse().find((l) => l.log_type !== 'Dibatalkan');
+      list.push({
+        key: 'nota',
+        logId: null,
+        url: order.paymentProofUrl,
+        label: lastActive?.log_type || 'Pembayaran',
+        voided: false,
+        amount: lastActive ? fmtRp(lastActive.amount) : '',
+        date: lastActive?.created_at ? formatDateId(lastActive.created_at) : ''
+      });
+    }
+    return list;
+  })();
   const remaining = Math.max(0, (order?.grandTotal || 0) - (order?.paidAmount || 0));
   const pricing = getNotaPricing({ ...order, items });
 
@@ -875,12 +938,55 @@ export default function DetailTransaction() {
                     <span className="font-black text-sm text-[#313030] block mt-0.5">
                       Dibuat: {formatEmployeeName(order.cashierName)}
                     </span>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">
-                      {order.settledByName
-                        ? `Dilunasi: ${formatEmployeeName(order.settledByName)}${order.settledAt ? ` · ${formatDateId(order.settledAt)}` : ''}`
-                        : 'Belum ada data pelunasan'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 block">Catatan: {order.specialNotes}</span>
+                    {payHistory.length > 0 ? (
+                      <div className="mt-1.5 space-y-1">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Riwayat Pembayaran</span>
+                        {payHistory.map((log, idx) => {
+                          const voided = log.log_type === 'Dibatalkan';
+                          // Data lama: bukti hanya di nota → tampilkan di pembayaran aktif terakhir
+                          const isLastActive = !voided && payHistory.slice(idx + 1).every((l) => l.log_type === 'Dibatalkan');
+                          const proofUrl = log.payment_proof_url
+                            || (isLastActive && order.paymentProofUrl
+                              && !payHistory.some((l) => l.payment_proof_url === order.paymentProofUrl)
+                              ? order.paymentProofUrl : null);
+                          const label = log.log_type === 'DP' ? 'DP' : voided ? 'Dibatalkan' : log.log_type;
+                          return (
+                            <div key={log.id} className="flex items-start justify-between gap-2 text-[10px] leading-snug">
+                              <div className="min-w-0">
+                                <span className={`inline-block px-1.5 py-px rounded-md font-black mr-1 ${
+                                  voided ? 'bg-slate-200 text-slate-500'
+                                    : log.log_type === 'DP' ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-emerald-100 text-emerald-700'
+                                }`}>{label}</span>
+                                <span className="text-slate-500">
+                                  {formatEmployeeName(log.cashier_name)}{log.payment_method ? ` · ${log.payment_method}` : ''}
+                                  {log.created_at ? ` · ${formatDateId(log.created_at)}` : ''}
+                                </span>
+                                {proofUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setProofView({ url: proofUrl, title: `Bukti ${label} · Rp ${(parseFloat(log.amount) || 0).toLocaleString('id-ID')}` })}
+                                    className="ml-1 font-bold text-[#5f1340] underline underline-offset-2 whitespace-nowrap cursor-pointer"
+                                  >
+                                    Lihat bukti
+                                  </button>
+                                )}
+                              </div>
+                              <span className={`font-black tabular-nums shrink-0 ${voided ? 'text-slate-400 line-through' : 'text-[#5f1340]'}`}>
+                                Rp {(parseFloat(log.amount) || 0).toLocaleString('id-ID')}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        {order.settledByName
+                          ? `Dilunasi: ${formatEmployeeName(order.settledByName)}${order.settledAt ? ` · ${formatDateId(order.settledAt)}` : ''}`
+                          : 'Belum ada data pembayaran'}
+                      </span>
+                    )}
+                    <span className="text-[10px] text-slate-500 block mt-1">Catatan: {order.specialNotes}</span>
                   </div>
                 </div>
 
@@ -908,33 +1014,65 @@ export default function DetailTransaction() {
               <div className={`mt-3 p-3.5 bg-[#f8f8f8] border border-[#e0e0e0] rounded-2xl ${proofBusy ? 'opacity-60 pointer-events-none' : ''}`}>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-bold text-slate-400 uppercase">Bukti Pembayaran</span>
-                  {!viewOnly && order.paymentProofUrl && (
-                    <button
-                      type="button"
-                      onClick={removeDetailProof}
-                      className="text-[10px] font-black text-rose-600 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" /> Hapus
-                    </button>
+                  {proofGallery.length > 0 && (
+                    <span className="text-[10px] font-bold text-slate-400">{proofGallery.length} bukti</span>
                   )}
                 </div>
-                {order.paymentProofUrl && (
-                  <button type="button" onClick={() => setProofOpen(true)} className="block mb-3 cursor-pointer text-left">
-                    {/\.pdf($|\?)/i.test(order.paymentProofUrl) ? (
-                      <span className="text-xs font-black text-[#5f1340] underline">Lihat PDF bukti bayar</span>
-                    ) : (
-                      <img src={order.paymentProofUrl} alt="Bukti pembayaran" className="h-32 w-44 object-cover rounded-xl border border-[#e0e0e0] bg-white" />
-                    )}
-                  </button>
+                {proofGallery.length > 0 && (
+                  <div className="flex flex-wrap gap-3 mb-3">
+                    {proofGallery.map((p) => {
+                      const pdf = /\.pdf($|\?)/i.test(p.url);
+                      return (
+                        <div key={p.key} className="w-36 sm:w-40">
+                          <button
+                            type="button"
+                            onClick={() => setProofView({ url: p.url, title: `Bukti ${p.label}${p.amount ? ` · ${p.amount}` : ''}` })}
+                            className="block w-full h-28 rounded-xl overflow-hidden border border-[#e0e0e0] bg-white cursor-pointer"
+                            title="Lihat bukti"
+                          >
+                            {pdf ? (
+                              <span className="h-full w-full flex flex-col items-center justify-center text-rose-600">
+                                <FileText className="h-7 w-7" />
+                                <span className="text-[10px] font-black mt-1">PDF</span>
+                              </span>
+                            ) : (
+                              <img src={p.url} alt={`Bukti ${p.label}`} loading="lazy" className={`h-full w-full object-cover ${p.voided ? 'opacity-50 grayscale' : ''}`} />
+                            )}
+                          </button>
+                          <div className="mt-1 flex items-start justify-between gap-1">
+                            <div className="min-w-0 text-[10px] leading-snug">
+                              <span className={`inline-block px-1.5 py-px rounded-md font-black ${
+                                p.voided ? 'bg-slate-200 text-slate-500'
+                                  : p.label === 'DP' ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-700'
+                              }`}>{p.label}</span>
+                              {p.amount && <span className="font-black text-[#5f1340] ml-1">{p.amount}</span>}
+                              {p.date && <span className="block text-slate-400">{p.date}</span>}
+                            </div>
+                            {!viewOnly && (
+                              <button
+                                type="button"
+                                onClick={() => removeDetailProof(p)}
+                                title="Hapus bukti ini"
+                                className="shrink-0 p-1 rounded-md text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
                 {viewOnly ? (
-                  !order.paymentProofUrl && <span className="text-xs text-slate-400">Belum ada bukti pembayaran</span>
+                  proofGallery.length === 0 && <span className="text-xs text-slate-400">Belum ada bukti pembayaran</span>
                 ) : (
                   <PaymentProofFields
                     orderNo={order.id}
                     file={null}
                     onFile={(file) => { if (file) saveDetailProof(file); }}
-                    label={order.paymentProofUrl ? 'Ganti foto / PDF' : 'Tambah foto / PDF'}
+                    label={proofGallery.length ? 'Tambah bukti (foto / PDF)' : 'Tambah foto / PDF'}
                   />
                 )}
               </div>
@@ -1332,18 +1470,16 @@ export default function DetailTransaction() {
                         outlets={outlets}
                         paymentMethods={paymentMethods}
                         selectedCustomer={order}
-                        grandTotal={paymentDetail?.remaining || remaining || order.grandTotal}
+                        grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || remaining || order.grandTotal}
                       />
                       <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={order.rawDate} />
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Nominal Pelunasan (Rp)</label>
-                        <div className="w-full px-4 py-2.5 bg-slate-50 border border-[#e0e0e0] rounded-xl text-sm font-black text-[#313030]">
-                          Rp {lockedPayAmount().toLocaleString('id-ID')}
-                        </div>
-                        <p className="text-[10px] text-slate-500 font-medium mt-1">
-                          Terkunci sesuai sisa tagihan. Kelebihan bayar diajukan lewat aksi Refund di Riwayat.
-                        </p>
-                      </div>
+                      <PaymentAmountField
+                        remaining={lockedPayAmount()}
+                        mode={payMode}
+                        onModeChange={(m) => { setPayMode(m); setPayAmountText(''); }}
+                        amount={payAmountText}
+                        onAmountChange={setPayAmountText}
+                      />
                       <div>
                         <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Catatan</label>
                         <input
@@ -1433,16 +1569,19 @@ export default function DetailTransaction() {
         customerPhone={mergeReceipt?.customerPhone || mergeReceipt?.customer_phone || order?.customerPhone}
       />
 
-      {proofOpen && order?.paymentProofUrl && (
-        <div className="fixed inset-0 z-[80] bg-black/70 flex items-center justify-center p-4" onClick={() => setProofOpen(false)}>
-          <div className="relative max-w-[min(92vw,380px)]" onClick={(e) => e.stopPropagation()}>
-            <button type="button" onClick={() => setProofOpen(false)} aria-label="Tutup" className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 text-white grid place-items-center cursor-pointer">
-              <X className="h-3.5 w-3.5" />
-            </button>
-            {/\.pdf($|\?)/i.test(order.paymentProofUrl) ? (
-              <iframe title="Bukti pembayaran" src={order.paymentProofUrl} className="w-[min(92vw,380px)] h-[70vh] bg-white rounded-2xl" />
+      {proofView?.url && (
+        <div className="fixed inset-0 z-[300] bg-black/75 flex items-center justify-center p-4" onClick={() => setProofView(null)}>
+          <div className="relative max-w-[min(94vw,720px)] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <div className="w-full flex items-center justify-between gap-3 text-white">
+              <span className="text-sm font-black truncate">{proofView.title || 'Bukti pembayaran'}</span>
+              <button type="button" onClick={() => setProofView(null)} aria-label="Tutup" className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white grid place-items-center cursor-pointer shrink-0">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {/\.pdf($|\?)/i.test(proofView.url) ? (
+              <iframe title="Bukti pembayaran" src={proofView.url} className="w-[min(94vw,720px)] h-[78vh] bg-white rounded-2xl" />
             ) : (
-              <img src={order.paymentProofUrl} alt="Bukti pembayaran" className="max-h-[78vh] w-auto max-w-full rounded-2xl block" />
+              <img src={proofView.url} alt="Bukti pembayaran" className="max-h-[80vh] w-auto max-w-full rounded-2xl block bg-white" />
             )}
           </div>
         </div>

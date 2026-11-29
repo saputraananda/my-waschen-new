@@ -15,6 +15,7 @@ import CascadingPaymentSelector, { resolvePaymentMethodString } from './Cascadin
 import BackdatePaymentField, { paidDatePayload, toWibYmd } from './BackdatePaymentField.jsx';
 import PaymentProofFields from './PaymentProofFields.jsx';
 import PinVerifyModal from '../pages/Shift/PinVerifyModal.jsx';
+import { paymentProofOptional } from '../utils/authSession.js';
 
 export default function CombinedReceiptModal({
   isOpen,
@@ -142,7 +143,7 @@ export default function CombinedReceiptModal({
       return;
     }
 
-    if (mainCategory !== 'Tunai' && !proofFile && !paymentProofUrl) {
+    if (mainCategory !== 'Tunai' && !proofFile && !paymentProofUrl && !paymentProofOptional()) {
       setErrorMessage('Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.');
       return;
     }

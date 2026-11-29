@@ -8,6 +8,7 @@ import { buildQcPhotoLines, burnQcPhoto } from '../../../utils/qcPhotoStamp.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import ProofFilePreview from '../../../components/ProofFilePreview.jsx';
 import { hasCustomerAddress } from '../../../utils/NormalizePhone.js';
+import { paymentProofOptional } from '../../../utils/authSession.js';
 
 /** Merk / warna / material / ukuran yang benar-benar diisi (kosong atau "-" disembunyikan). */
 const itemSpecs = (item) => [item.brand, item.color, item.material, item.size]
@@ -423,7 +424,7 @@ export default function Payment({
                 ) : (
                 <div>
                   <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                    Upload Bukti Pembayaran (Wajib)
+                    Upload Bukti Pembayaran {paymentProofOptional() ? '(Boleh menyusul)' : '(Wajib)'}
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label className="flex flex-col items-center justify-center w-full p-4 border-2 border-dashed border-[#e0e0e0] rounded-2xl cursor-pointer hover:border-[#5f1340]/40 hover:bg-[#5f1340]/[0.02] transition-all">
