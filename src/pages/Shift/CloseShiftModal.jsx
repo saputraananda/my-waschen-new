@@ -3,7 +3,7 @@ import axios from 'axios';
 import { formatRupiah, parseRupiah } from '../../utils/FormatRupiah.js';
 import { formatEmployeeName } from '../../utils/FormatName.js';
 import { exportShiftTransactionsToExcel } from '../../utils/exportDailyReport.js';
-import { Check, X, ClipboardCheck, Users, User, AlertTriangle, FileSpreadsheet } from 'lucide-react';
+import { Check, X, ClipboardCheck, Users, User, AlertTriangle, FileSpreadsheet, Loader2 } from 'lucide-react';
 import PinVerifyModal from './PinVerifyModal.jsx';
 
 // Close Final baru muncul mulai jam ini (WIB). Samakan dengan FINAL_CLOSE_FROM di shift.controller.js.
@@ -49,6 +49,10 @@ export default function CloseShiftModal({
   const isBackupCloser = Number(shift?.cashier_employee_id) !== Number(employeeId);
   const openerLabel = formatEmployeeName(shift?.opener_name, 'Kasir');
   const [cashierFilter, setCashierFilter] = useState('Semua');
+  // Daily Report: tampilkan semua / hanya yang belum diceklis
+  const [onlyPending, setOnlyPending] = useState(false);
+  // Nota yang sedang disimpan ceklisnya (cegah ketukan dobel)
+  const [verifyingIds, setVerifyingIds] = useState(() => new Set());
 
   const frontliners = useMemo(() => {
     const seen = new Map();
@@ -74,6 +78,13 @@ export default function CloseShiftModal({
     return txns.filter((t) => Number(t.cashier_employee_id) === Number(fl.id));
   }, [txns, cashierFilter, frontliners]);
 
+  // Daftar card Daily Report (filter pembuat nota + "Belum dicek")
+  const shownTxns = useMemo(
+    () => (onlyPending ? filteredTxns.filter((t) => Number(t.is_verified) !== 1) : filteredTxns),
+    [filteredTxns, onlyPending]
+  );
+  const verifiedCount = txns.filter((t) => Number(t.is_verified) === 1).length;
+
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
@@ -90,15 +101,6 @@ export default function CloseShiftModal({
     } finally {
       setExporting(false);
     }
-  };
-
-  const renderPaymentCell = (t) => {
-    const dp = t.payment_status === 'DP';
-    return (
-      <span className={dp ? 'text-amber-700 font-black' : 'text-[#313030]'}>
-        {dp ? 'DP ' : ''}{t.payment_method || '-'}
-      </span>
-    );
   };
 
   const loadTxns = async () => {
@@ -154,7 +156,9 @@ export default function CloseShiftModal({
   const allVerified = txns.length === 0 || txns.every((t) => Number(t.is_verified) === 1);
 
   const toggleVerify = async (txn) => {
+    if (verifyingIds.has(txn.id)) return;
     const next = !(Number(txn.is_verified) === 1);
+    setVerifyingIds((prev) => new Set(prev).add(txn.id));
     try {
       await axios.post(`/api/shifts/${shiftId}/verify-txn`, {
         transactionId: txn.id,
@@ -166,6 +170,12 @@ export default function CloseShiftModal({
       );
     } catch (err) {
       setError(err.response?.data?.message || err.message);
+    } finally {
+      setVerifyingIds((prev) => {
+        const s = new Set(prev);
+        s.delete(txn.id);
+        return s;
+      });
     }
   };
 
@@ -411,60 +421,94 @@ export default function CloseShiftModal({
               </button>
             </div>
 
-            <div className="overflow-x-auto border border-[#e0e0e0] rounded-2xl">
-              <table className="w-full text-left text-xs border-collapse min-w-[640px]">
-                <thead>
-                  <tr className="bg-[#f8f8f8] text-slate-400 font-extrabold uppercase text-[10px] border-b border-[#e0e0e0]">
-                    <th className="py-2.5 px-3">Tanggal</th>
-                    <th className="py-2.5 px-3">Jam</th>
-                    <th className="py-2.5 px-3">No Nota</th>
-                    <th className="py-2.5 px-3">Customer</th>
-                    <th className="py-2.5 px-3">Bayar</th>
-                    <th className="py-2.5 px-3 text-right">Nominal</th>
-                    <th className="py-2.5 px-3 text-center">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e0e0e0]/70 font-semibold">
-                  {loading ? (
-                    <tr><td colSpan={7} className="py-8 text-center text-slate-400">Memuat transaksi...</td></tr>
-                  ) : txns.length === 0 ? (
-                    <tr><td colSpan={7} className="py-8 text-center text-slate-400">Belum ada pembayaran di shift ini</td></tr>
-                  ) : filteredTxns.length === 0 ? (
-                    <tr><td colSpan={7} className="py-8 text-center text-slate-400">Tidak ada transaksi untuk filter ini</td></tr>
-                  ) : (
-                    filteredTxns.map((t) => {
-                      const d = new Date(t.last_paid_at || t.order_date);
-                      const verified = Number(t.is_verified) === 1;
-                      return (
-                        <tr key={t.id} className={verified ? 'bg-emerald-50/40' : ''}>
-                          <td className="py-2.5 px-3">{d.toLocaleDateString('id-ID')}</td>
-                          <td className="py-2.5 px-3">{d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</td>
-                          <td className="py-2.5 px-3 font-mono font-black text-[#5f1340]">{t.order_no}</td>
-                          <td className="py-2.5 px-3">{t.customer_name || '-'}{t.customer_address && <span className="block text-[10px] font-medium text-slate-400 max-w-[260px] truncate" title={t.customer_address}>{t.customer_address}</span>}</td>
-                          <td className="py-2.5 px-3">{renderPaymentCell(t)}</td>
-                          <td className="py-2.5 px-3 text-right font-black">
-                            Rp {(parseFloat(t.paid_here) || 0).toLocaleString('id-ID')}
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => toggleVerify(t)}
-                              className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border transition-all cursor-pointer ${verified
-                                ? 'bg-emerald-600 border-emerald-600 text-white'
-                                : 'bg-white border-[#e0e0e0] text-slate-400 hover:border-emerald-400'
-                                }`}
-                              title={verified ? 'Batalkan ceklis' : 'Setujui baris ini'}
-                            >
-                              <Check className="h-4 w-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+            {/* Progres ceklis + filter "Belum dicek" */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 p-3 bg-slate-50 border border-[#e0e0e0] rounded-2xl">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between text-[11px] font-black mb-1.5">
+                  <span className="text-slate-500">Nota diceklis</span>
+                  <span className={verifiedCount === txns.length && txns.length ? 'text-emerald-700' : 'text-[#5f1340]'}>
+                    {verifiedCount}/{txns.length}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all"
+                    style={{ width: `${txns.length ? (verifiedCount / txns.length) * 100 : 0}%` }}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOnlyPending((v) => !v)}
+                aria-pressed={onlyPending}
+                className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black border transition-colors cursor-pointer ${
+                  onlyPending ? 'bg-amber-500 border-amber-500 text-white' : 'bg-white border-[#e0e0e0] text-slate-600 hover:border-amber-400'
+                }`}
+              >
+                Belum dicek ({txns.length - verifiedCount})
+              </button>
             </div>
+
+            {/* Card nota: ketuk di mana saja untuk ceklis */}
+            {loading ? (
+              <p className="py-8 text-center text-xs font-bold text-slate-400">Memuat transaksi...</p>
+            ) : txns.length === 0 ? (
+              <p className="py-8 text-center text-xs font-bold text-slate-400">Belum ada pembayaran di shift ini</p>
+            ) : shownTxns.length === 0 ? (
+              <p className="py-8 text-center text-xs font-bold text-emerald-700">
+                {onlyPending ? 'Semua nota untuk filter ini sudah diceklis ✓' : 'Tidak ada transaksi untuk filter ini'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {shownTxns.map((t) => {
+                  const d = new Date(t.last_paid_at || t.order_date);
+                  const verified = Number(t.is_verified) === 1;
+                  const busy = verifyingIds.has(t.id);
+                  const dp = t.payment_status === 'DP';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => toggleVerify(t)}
+                      disabled={busy}
+                      aria-pressed={verified}
+                      title={verified ? 'Ketuk untuk batalkan ceklis' : 'Ketuk untuk ceklis nota ini'}
+                      className={`w-full text-left flex items-stretch gap-3 p-3 rounded-2xl border-2 transition-all cursor-pointer disabled:cursor-wait ${
+                        verified
+                          ? 'bg-emerald-50 border-emerald-400'
+                          : 'bg-white border-[#e0e0e0] hover:border-[#5f1340]/40 active:bg-slate-50'
+                      }`}
+                    >
+                      <span className={`shrink-0 self-center w-9 h-9 rounded-xl grid place-items-center border-2 transition-colors ${
+                        verified ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-transparent'
+                      }`}>
+                        {busy ? <Loader2 className={`h-4 w-4 animate-spin ${verified ? 'text-white' : 'text-slate-400'}`} /> : <Check className="h-5 w-5" strokeWidth={3} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-black text-[#5f1340] text-[13px] truncate">{t.order_no}</span>
+                          <span className="shrink-0 text-[10px] font-bold text-slate-400">
+                            {d.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' })} · {d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </span>
+                        <span className="block text-sm font-black text-[#313030] leading-tight mt-1 truncate">{t.customer_name || '-'}</span>
+                        {t.customer_address && (
+                          <span className="block text-[11px] font-medium text-slate-400 truncate" title={t.customer_address}>{t.customer_address}</span>
+                        )}
+                        <span className="flex items-end justify-between gap-2 mt-2">
+                          <span className={`text-[11px] font-black truncate ${dp ? 'text-amber-700' : 'text-slate-500'}`}>
+                            {dp ? 'DP ' : ''}{t.payment_method || '-'}
+                          </span>
+                          <span className="shrink-0 text-base font-black text-[#313030]">
+                            Rp {(parseFloat(t.paid_here) || 0).toLocaleString('id-ID')}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             </>)}
 

@@ -1,1 +1,0 @@
-import{a2 as r,H as i}from"./index-BYLpQLxW.js";function a(t=new Date){return i(t)||""}function u(t,n={dateStyle:"medium",timeStyle:"short"}){if(t==null||t==="")return"-";const e=t instanceof Date?t:new Date(t);return Number.isNaN(e.getTime())?"-":e.toLocaleString("id-ID",{timeZone:r,...n})}export{u as f,a as t};
