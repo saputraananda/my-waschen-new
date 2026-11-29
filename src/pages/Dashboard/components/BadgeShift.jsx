@@ -136,19 +136,24 @@ export default function BadgeShift({
   }
 
   const sn = Number(shift.shift_number) || 1;
-  const cfg = shiftsCfg.find((s) => Number(s.shift_number) === sn) || (sn === 2 ? FALLBACK_SHIFTS[1] : FALLBACK_SHIFTS[0]);
-  const closeMin = timeToMin(cfg.close_time) ?? (sn === 1 ? 17 * 60 : 20 * 60);
+  // Handover dihapus: satu shift per outlet per hari → pengingat closing pakai jam tutup PALING AKHIR
+  // di master (mis. 20.00), bukan jam tutup Shift Pagi (17.00).
+  const activeCfgs = shiftsCfg.filter((s) => Number(s.is_active ?? 1) !== 0);
+  const cfg = activeCfgs.reduce(
+    (last, s) => ((timeToMin(s.close_time) ?? -1) > (timeToMin(last.close_time) ?? -1) ? s : last),
+    activeCfgs[0] || FALLBACK_SHIFTS[1]
+  );
+  const closeMin = timeToMin(cfg.close_time) ?? 20 * 60;
   const isPastClosing = Number(cfg.remind_close) !== 0 && minutes >= closeMin;
   const isBackup = currentEmployeeId
     && Number(shift.cashier_employee_id) !== Number(currentEmployeeId);
 
   const openerLabel = formatEmployeeName(shift.opener_name);
   const lastActiveLabel = formatEmployeeName(shift.last_active_name);
-  const shiftName = cfg.name || (sn === 1 ? 'Shift Pagi' : 'Shift Siang');
+  // Shift 2 hanya dari data lama (sebelum Handover dihapus)
+  const shiftName = sn === 2 ? 'Shift Siang' : 'Shift Hari Ini';
 
-  const closingLabel = sn === 1
-    ? `${shiftName} belum Closing (lewat jam ${formatDot(cfg.close_time)}) — pilih Handover atau Finalisasi`
-    : `${shiftName} belum Closing Final (lewat jam ${formatDot(cfg.close_time)})`;
+  const closingLabel = `${shiftName} belum Close Final (lewat jam ${formatDot(cfg.close_time)})`;
 
   return (
     <div className="space-y-2">

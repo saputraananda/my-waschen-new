@@ -158,6 +158,12 @@ export default function HeaderNav({
     return () => { cancelled = true; };
   }, []);
 
+  // Handover dihapus: satu shift per hari → jam buka Shift Pagi s/d jam tutup paling akhir
+  const dayShiftLabel = (() => {
+    const closes = Object.values(shiftTimes).map((t) => t.close).filter(Boolean).sort();
+    return `Shift Hari Ini (${shiftTimes[1].open} - ${closes[closes.length - 1] || shiftTimes[1].close})`;
+  })();
+
   const isManagement = localStorage.getItem('companyId') === '1';
   let outletOptions = Array.isArray(outlets) ? outlets : [];
   if (isManagement && outletOptions.length === 0) {
@@ -201,15 +207,14 @@ export default function HeaderNav({
         const t = shiftTimes[2];
         return `${t.name} (${t.open} - ${t.close})`;
       }
-      if (sn === '1') {
-        const t = shiftTimes[1];
-        return `${t.name} (${t.open} - ${t.close})`;
-      }
+      if (sn === '1') return dayShiftLabel;
       return 'Belum Open Shift';
     }
-    const sn = Number(activeShift.shift_number) === 2 ? 2 : 1;
-    const t = shiftTimes[sn];
-    return `${t.name} (${t.open} - ${t.close})`;
+    if (Number(activeShift.shift_number) === 2) {
+      const t = shiftTimes[2];
+      return `${t.name} (${t.open} - ${t.close})`;
+    }
+    return dayShiftLabel;
   })();
 
   return (

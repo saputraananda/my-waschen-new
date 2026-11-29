@@ -3,8 +3,9 @@ import axios from 'axios';
 import { formatRupiah, parseRupiah } from '../../utils/FormatRupiah.js';
 import { formatEmployeeName } from '../../utils/FormatName.js';
 import { exportShiftTransactionsToExcel } from '../../utils/exportDailyReport.js';
-import { Check, X, ClipboardCheck, Users, User, AlertTriangle, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Check, X, ClipboardCheck, AlertTriangle, FileSpreadsheet, Loader2 } from 'lucide-react';
 import PinVerifyModal from './PinVerifyModal.jsx';
+import { useAppDialog } from '../../context/AppDialogContext.jsx';
 
 // Close Final baru muncul mulai jam ini (WIB). Samakan dengan FINAL_CLOSE_FROM di shift.controller.js.
 const FINAL_CLOSE_FROM = '16:30';
@@ -30,10 +31,9 @@ export default function CloseShiftModal({
   const [showPinModal, setShowPinModal] = useState(false);
   const verifiedPinRef = useRef(null);
   const [verifiedCloserId, setVerifiedCloserId] = useState(null);
-  // Shift 1: pilih Handover (default) atau Finalisasi. Shift 2: selalu Finalisasi.
-  const [closeType, setCloseType] = useState(
-    Number(shift?.shift_number) === 1 ? 'Handover' : 'Final'
-  );
+  // Handover dihapus: closing selalu Final (satu shift per outlet per hari)
+  const closeType = 'Final';
+  const { showConfirm } = useAppDialog();
 
   const [finalAllowed, setFinalAllowed] = useState(() => nowWib() >= FINAL_CLOSE_FROM);
   useEffect(() => {
@@ -42,10 +42,8 @@ export default function CloseShiftModal({
   }, []);
 
   const shiftId = shift?.id;
-  const isShiftPagi = Number(shift?.shift_number) === 1;
-  const isFinalClose = closeType === 'Final';
-  // Shift Siang hanya bisa Final, jadi sebelum FINAL_CLOSE_FROM belum bisa di-close sama sekali.
-  const finalBlocked = isFinalClose && !finalAllowed;
+  // Close Final baru boleh mulai FINAL_CLOSE_FROM (pengaman salah klik di siang hari)
+  const finalBlocked = !finalAllowed;
   const isBackupCloser = Number(shift?.cashier_employee_id) !== Number(employeeId);
   const openerLabel = formatEmployeeName(shift?.opener_name, 'Kasir');
   const [cashierFilter, setCashierFilter] = useState('Semua');
@@ -137,7 +135,6 @@ export default function CloseShiftModal({
     if (shift) {
       setActualCash(formatRupiah(String(Math.round(parseFloat(shift.initial_cash) || 0))));
       setActualPetty(formatRupiah(String(Math.round(parseFloat(shift.initial_petty_cash) || 0))));
-      setCloseType(Number(shift.shift_number) === 1 ? 'Handover' : 'Final');
       // Usulan petty cash aktual = uang di laci shift ini (modal awal − pengeluaran, termasuk yang masih
       // Pengajuan). Kasir tetap bisa mengubahnya sesuai hitungan fisik.
       if (shift.outlet_id) {
@@ -218,6 +215,14 @@ export default function CloseShiftModal({
       setError('Centang semua nota terlebih dahulu');
       return;
     }
+    // Konfirmasi: Close Final mengunci outlet sampai besok
+    const ok = await showConfirm({
+      title: 'Tutup hari ini?',
+      message: 'Close Final menutup hari operasional outlet. Setelah ini shift tidak bisa dibuka lagi sampai besok, dan staf tidak bisa membuat nota sampai shift baru dibuka.',
+      confirmLabel: 'Ya, Close Final',
+      variant: 'warning'
+    });
+    if (!ok) return;
     if (isBackupCloser && !verifiedCloserId) {
       setShowPinModal(true);
       return;
@@ -257,9 +262,9 @@ export default function CloseShiftModal({
             </div>
             <div>
               <h3 className="text-sm font-black text-[#313030]">
-                Closing Shift {isShiftPagi ? 'Pagi' : 'Siang'}
+                Closing Shift
               </h3>
-              <p className="text-[10px] text-slate-400">Ceklis semua nota, pilih tipe closing, lalu isi cash / petty / revenue tunai dan non tunai</p>
+              <p className="text-[10px] text-slate-400">Ceklis semua nota, lalu isi cash / petty / revenue tunai dan non tunai</p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-[#313030]">
@@ -296,62 +301,14 @@ export default function CloseShiftModal({
               )}
             </div>
 
-            {isShiftPagi && (
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-slate-500 uppercase block">Tipe Closing *</label>
-                <div className={`grid grid-cols-1 gap-2 ${finalAllowed ? 'sm:grid-cols-2' : ''}`}>
-                  <button
-                    type="button"
-                    onClick={() => setCloseType('Handover')}
-                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${closeType === 'Handover'
-                      ? 'border-[#5f1340] bg-[#5f1340]/5'
-                      : 'border-[#e0e0e0] bg-white hover:border-[#5f1340]/30'
-                      }`}
-                  >
-                    <span className="flex items-center gap-2 text-xs font-black text-[#313030]">
-                      <Users className={`h-4 w-4 ${closeType === 'Handover' ? 'text-[#5f1340]' : 'text-slate-400'}`} />
-                      Handover
-                    </span>
-                    <span className="text-[10px] text-slate-400 block mt-1 leading-snug">
-                      Serah terima ke shift siang. Frontliner berikutnya akan open shift 2.
-                    </span>
-                  </button>
-                  {finalAllowed && (
-                  <button
-                    type="button"
-                    onClick={() => setCloseType('Final')}
-                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${closeType === 'Final'
-                      ? 'border-[#5f1340] bg-[#5f1340]/5'
-                      : 'border-[#e0e0e0] bg-white hover:border-[#5f1340]/30'
-                      }`}
-                  >
-                    <span className="flex items-center gap-2 text-xs font-black text-[#313030]">
-                      <User className={`h-4 w-4 ${closeType === 'Final' ? 'text-[#5f1340]' : 'text-slate-400'}`} />
-                      Final (1 Frontliner)
-                    </span>
-                    <span className="text-[10px] text-slate-400 block mt-1 leading-snug">
-                      Kerja sendirian seharian / hanya 1 frontliner. Tutup final hari ini.
-                    </span>
-                  </button>
-                  )}
-                </div>
-                {!finalAllowed && (
-                  <p className="text-[10px] text-slate-400 font-medium">
-                    Pilihan Close Final muncul mulai jam {FINAL_CLOSE_FROM}.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {!isShiftPagi && (
-              <div className={`px-3 py-2.5 border rounded-xl text-[11px] font-bold ${finalAllowed
-                ? 'bg-slate-50 border-[#e0e0e0] text-slate-600'
-                : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
-                {finalAllowed
-                  ? 'Closing Final Shift Siang — menutup hari operasional outlet.'
-                  : `Shift Siang hanya bisa Close Final, dan baru bisa mulai jam ${FINAL_CLOSE_FROM}.`}
-              </div>
-            )}
+            {/* Closing selalu Final (Handover dihapus 2026-11-29): satu shift per outlet per hari */}
+            <div className={`px-3 py-2.5 border rounded-xl text-[11px] font-bold ${finalAllowed
+              ? 'bg-slate-50 border-[#e0e0e0] text-slate-600'
+              : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+              {finalAllowed
+                ? 'Close Final menutup hari operasional outlet. Setelah ditutup, shift tidak bisa dibuka lagi sampai besok.'
+                : `Close Final baru bisa dilakukan mulai jam ${FINAL_CLOSE_FROM}. Shift tetap berjalan untuk semua staf yang masuk hari ini.`}
+            </div>
 
             </>)}
 
@@ -567,11 +524,7 @@ export default function CloseShiftModal({
               disabled={submitting || !allVerified || finalBlocked}
               className="px-6 py-3 bg-[#5f1340] hover:bg-[#4d0f33] text-white font-black rounded-2xl text-xs disabled:opacity-50 cursor-pointer"
             >
-              {submitting
-                ? 'Menyimpan...'
-                : isFinalClose
-                  ? 'Close Final'
-                  : 'Close Handover'}
+              {submitting ? 'Menyimpan...' : 'Close Final'}
             </button>
           </div>
         </form>

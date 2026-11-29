@@ -746,19 +746,15 @@ export const closeShift = async (req, res) => {
     }
 
     const sn = Number(shift.shift_number);
-    let resolvedCloseType = closeType;
-    if (!resolvedCloseType) {
-      resolvedCloseType = sn === 1 ? 'Handover' : 'Final';
-    }
-
-    // Shift 1 (Pagi): boleh Handover (serah terima) ATAU Final (kerja sendirian seharian)
-    // Shift 2 (Siang): hanya Final
-    if (sn === 1 && !['Handover', 'Final'].includes(resolvedCloseType)) {
+    // Handover dihapus (keputusan 2026-11-29): satu shift per outlet per hari, closing selalu Final.
+    // Staf yang masuk siang ikut shift yang sama. Data Handover lama tetap apa adanya.
+    if (closeType && closeType !== 'Final') {
       return res.status(400).json({
         success: false,
-        message: 'Shift Pagi: pilih closeType Handover atau Finalisasi'
+        message: 'Closing Handover sudah tidak dipakai. Shift ditutup dengan Close Final di akhir hari. Muat ulang halaman POS.'
       });
     }
+    const resolvedCloseType = 'Final';
     if (sn === 2 && resolvedCloseType !== 'Final') {
       return res.status(400).json({ success: false, message: 'Shift Siang harus close bertipe Final' });
     }
@@ -773,7 +769,6 @@ export const closeShift = async (req, res) => {
         return res.status(400).json({
           success: false,
           message: `Close Final baru bisa dilakukan mulai jam ${FINAL_CLOSE_FROM}.`
-            + (sn === 1 ? ' Untuk serah terima, pilih Handover.' : '')
         });
       }
     }
@@ -916,9 +911,7 @@ export const closeShift = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: resolvedCloseType === 'Handover'
-        ? 'Closing Handover berhasil. Silakan logout untuk serah terima.'
-        : 'Closing Final berhasil.',
+      message: 'Closing Final berhasil.',
       data: await enrichShiftRow(updated[0]),
       reportText,
       forceLogout: true
