@@ -89,6 +89,15 @@ const renderMembershipBadge = (tier) => {
     );
   }
 
+  if (/platinum/i.test(clean)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-300 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
+        <Crown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+        <span>Platinum</span>
+      </span>
+    );
+  }
+
   if (/gold/i.test(clean)) {
     return (
       <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
@@ -405,7 +414,98 @@ export default function ListMember({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* HP / tablet: card seperti halaman Riwayat, tanpa scroll horizontal */}
+        <div className="lg:hidden min-w-0">
+          {paginatedMembers.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {paginatedMembers.map((m) => {
+                const place = customerPickLabel(m);
+                return (
+                  <div key={m.id} className="bg-white border border-[#e0e0e0]/80 rounded-2xl p-4 shadow-2xs flex flex-col gap-3 min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#5f1340] to-[#7d1956] text-white font-black text-sm flex items-center justify-center shadow-xs shrink-0">
+                          {m.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[15px] font-black text-[#313030] leading-tight break-words">{formatName(m.name)}</p>
+                          {place && (
+                            <p className="mt-1 text-[11px] font-bold text-[#5f1340] leading-snug line-clamp-2 break-words">{place}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="shrink-0">{renderMembershipBadge(m.membershipTier || m.tier)}</div>
+                    </div>
+
+                    <div className="flex flex-col gap-1 min-w-0 text-xs">
+                      {waHref(m.phone) ? (
+                        <a
+                          href={waHref(m.phone)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="self-start inline-flex items-center gap-1.5 text-emerald-700 font-bold hover:underline"
+                          title={`Chat WhatsApp ${m.phone}`}
+                        >
+                          <WhatsAppIcon />
+                          <span className="font-mono">{m.phone}</span>
+                        </a>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                      <span className="text-[11px] font-bold text-slate-500 break-words">{m.homeBranch} · Terdaftar {m.registeredAt}</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Saldo Kartu</p>
+                        <p className="font-black text-sm text-emerald-700">Rp {m.balance.toLocaleString('id-ID')}</p>
+                        <p className="text-[10px] text-slate-400 font-medium">Terpakai: Rp {m.totalUsage.toLocaleString('id-ID')}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Total Top-Up</p>
+                        <p className="font-black text-[#5f1340]">Rp {m.totalTopUp.toLocaleString('id-ID')}</p>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                        <span className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider">Masa Berlaku</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="text-slate-700 font-bold text-[11px]">{m.expiryDate}</span>
+                          <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">Aktif</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#e0e0e0]/60 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openMutationModal(m)}
+                        className="px-3 py-2 bg-[#f8f8f8] hover:bg-[#e0e0e0] border border-[#e0e0e0] text-slate-700 font-bold rounded-xl text-[11px] transition-all flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <History className="h-3.5 w-3.5 text-slate-500" />
+                        <span>Mutasi</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTopUpModal(m)}
+                        className="px-3 py-2 bg-[#5f1340] hover:bg-[#4d0f33] text-white font-bold rounded-xl text-[11px] transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Top-Up</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-12 text-center text-slate-400">
+              <Users className="h-10 w-10 mx-auto text-slate-300 mb-2" />
+              <p className="font-bold text-xs text-[#313030]">Tidak ada data member yang sesuai</p>
+              <p className="text-[11px] mt-0.5">Silakan sesuaikan filter cabang atau kata kunci pencarian</p>
+            </div>
+          )}
+        </div>
+
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-[#f8f8f8] text-slate-400 font-extrabold uppercase text-[10px] border-b border-[#e0e0e0]">

@@ -18,6 +18,7 @@ import historyRoutes from './routes/history.routes.js';
 import printerRoutes from './routes/printer.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import qcRoutes from './routes/qc.routes.js';
+import qcItemPhotoInternalRoutes from './routes/qcItemPhotoInternal.routes.js';
 import complaintRoutes from './routes/complaint.routes.js';
 import complaintInternalRoutes from './routes/complaintInternal.routes.js';
 import outletInternalRoutes from './routes/outletInternal.routes.js';
@@ -84,6 +85,8 @@ app.use('/api/internal/complaint-docs', complaintInternalRoutes);
 app.use('/api/internal', outletInternalRoutes);
 app.use('/api/internal/delete-request-docs', deleteRequestInternalRoutes);
 app.use('/api/internal/refund-approval-docs', refundApprovalInternalRoutes);
+// Waschen Mobile -> POS: QC Frontliner dari app Mobile ikut memperbarui galeri Foto Item
+app.use('/api/internal/qc-item-photos', qcItemPhotoInternalRoutes);
 
 // Semua route di bawah ini wajib sesi POS (JWT). Login & internal sudah di atas.
 app.use('/api', requirePosAuth);

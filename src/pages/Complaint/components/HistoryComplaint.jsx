@@ -203,6 +203,9 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
     return () => { cancelled = true; };
   }, [activeOutletId, refreshKey]);
 
+  // Harus sebelum return awal "Pilih outlet dulu": jumlah hook tiap render wajib sama
+  useEffect(() => { setPage(1); }, [query, statusFilter]);
+
   const openDetail = (id) => {
     setOpenId(id);
     setDetail(null);
@@ -238,7 +241,7 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
   const totalPages = Math.max(Math.ceil(filtered.length / PAGE_SIZE), 1);
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  useEffect(() => { setPage(1); }, [query, statusFilter]);
+  const notaLabel = (row) => (String(row.nota_number || '').trim() === '0' || !row.nota_number ? '-' : row.nota_number);
 
   return (
     <div className="flex flex-col gap-4">
@@ -288,7 +291,7 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
         <div className="px-5 py-4 border-b border-[#e0e0e0]">
           <h2 className="text-sm font-black text-[#313030]">Riwayat Komplain</h2>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            {activeOutletName || 'Cabang ini'} · {filtered.length} dari {rows.length} data · klik baris untuk detail
+            {activeOutletName || 'Cabang ini'} · {filtered.length} dari {rows.length} data · klik untuk detail
           </p>
         </div>
 
@@ -304,7 +307,39 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* HP / tablet: card seperti halaman Riwayat, tanpa scroll horizontal */}
+          <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50/40">
+            {pageRows.map((row, i) => (
+              <div
+                key={row.complaint_id}
+                role="button"
+                tabIndex={0}
+                onClick={() => openDetail(row.complaint_id)}
+                onKeyDown={(e) => { if (e.key === 'Enter') openDetail(row.complaint_id); }}
+                className="bg-white border border-[#e0e0e0]/80 rounded-2xl p-4 shadow-2xs flex flex-col gap-2.5 min-w-0 cursor-pointer transition-colors hover:border-[#5f1340]/30 active:bg-[#5f1340]/[0.03]"
+              >
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-black text-slate-400">#{(safePage - 1) * PAGE_SIZE + i + 1}</p>
+                    <p className="font-mono font-black text-[#5f1340] text-sm tracking-tight break-all">{notaLabel(row)}</p>
+                  </div>
+                  <div className="shrink-0"><StatusPill progress={row.progress} /></div>
+                </div>
+                <p className="text-[15px] font-black text-[#313030] leading-tight break-words">{row.complaint_name || '-'}</p>
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#e0e0e0]/60 text-xs">
+                  <span className="font-bold text-slate-500">{formatWhen(row.submitted_at)}</span>
+                  {row.source && (
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${row.source === 'Smartlink' ? 'bg-sky-50 text-sky-700' : 'bg-violet-50 text-violet-700'}`}>
+                      {row.source}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="bg-[#f8f8f8] text-slate-400 font-extrabold uppercase text-[10px] border-b border-[#e0e0e0]">
@@ -328,7 +363,7 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
                       {formatWhen(row.submitted_at)}
                     </td>
                     <td className="py-3.5 px-4 font-black text-[#313030] tracking-wide">
-                      {String(row.nota_number || '').trim() === '0' || !row.nota_number ? '-' : row.nota_number}
+                      {notaLabel(row)}
                     </td>
                     <td className="py-3.5 px-4 font-semibold text-slate-600">{row.complaint_name}</td>
                     <td className="py-3.5 px-4 text-center">
@@ -346,10 +381,11 @@ export default function HistoryComplaint({ activeOutletId, activeOutletName, ref
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {filtered.length > PAGE_SIZE && (
-          <div className="px-5 py-3.5 border-t border-[#e0e0e0] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-[#e0e0e0] flex items-center justify-between gap-3">
             <p className="text-[11px] font-semibold text-slate-400">
               Halaman {safePage} dari {totalPages} · {filtered.length} data
             </p>

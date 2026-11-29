@@ -1,8 +1,17 @@
+import { notaSearchPatterns } from '../utils/notaSearch.js';
 import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import { getSessionSecret } from '../utils/sessionSecret.js';
 import { mainPool, myWaschenPool } from '../db/pool.js';
 import { isDropPointOutlet } from '../utils/dropPointOutlet.js';
+import { emitDashboardRefresh } from '../socket.js';
+import {
+  parseIdList,
+  getItemGallery,
+  readGalleryFiles,
+  addQcLinksToGallery,
+  removeGalleryPhotos
+} from '../utils/qcItemPhotos.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -285,9 +294,10 @@ export const getQcList = async (req, res) => {
       extra += ` AND d.fulfillment_type <> 'Delivery_Kurir'`;
     }
     if (search) {
+      // Angka saja = nomor nota dicocokkan dari digit terakhir (lihat utils/notaSearch.js)
       extra += ` AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)`;
-      const like = `%${search}%`;
-      params.push(like, like, like);
+      const sp = notaSearchPatterns(search);
+      params.push(sp.nota, sp.text, sp.phone);
     }
 
     const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
@@ -427,6 +437,26 @@ export const getItemKgMaster = async (req, res) => {
   }
 };
 
+/** GET /api/qc/item-photos/:detailId — Foto Item nota untuk mengisi form QC Frontliner */
+export const getQcItemPhotos = async (req, res) => {
+  try {
+    if (!hasValidToken(req)) {
+      return res.status(401).json({ success: false, message: 'Sesi tidak valid, silakan login ulang' });
+    }
+    const detailId = Number(req.params.detailId);
+    if (!detailId) return res.status(422).json({ success: false, message: 'Item tidak valid' });
+    const gallery = await getItemGallery(detailId);
+    if (!gallery) return res.status(404).json({ success: false, message: 'Item tidak ditemukan' });
+    return res.json({
+      success: true,
+      data: gallery.photos.map((p) => ({ id: p.id, photo_url: p.photo_url }))
+    });
+  } catch (error) {
+    console.error('getQcItemPhotos:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat Foto Item' });
+  }
+};
+
 export const submitPosQc = async (req, res) => {
   try {
     const actor = await resolveActor(req);
@@ -445,6 +475,16 @@ export const submitPosQc = async (req, res) => {
       const value = req.body?.[key];
       if (value != null && String(value) !== '') fd.append(key, String(value));
     }
+    // QC Frontliner berbagi galeri dengan Foto Item: Foto Item yang dipertahankan ikut jadi bukti QC
+    const detailId = Number(req.body?.transaction_detail_id) || 0;
+    const gallery = req.body?.stage === 'frontliner' && detailId ? await getItemGallery(detailId) : null;
+    const keepIds = gallery ? parseIdList(req.body?.item_photo_ids) : [];
+    const removeIds = gallery ? parseIdList(req.body?.removed_item_photo_ids).filter((id) => !keepIds.includes(id)) : [];
+    if (gallery) {
+      for (const f of await readGalleryFiles(gallery, keepIds)) {
+        fd.append('photos', new Blob([f.buffer], { type: f.mimetype }), f.originalname);
+      }
+    }
     for (const file of req.files || []) {
       fd.append(
         'photos',
@@ -454,6 +494,37 @@ export const submitPosQc = async (req, res) => {
     }
 
     const result = await forwardMobile('/api/realtime/progress-qc', { form: fd });
+
+    // QC tersimpan -> sinkron galeri Foto Item (gagal di sini tidak membatalkan QC)
+    if (gallery && result.status < 300 && result.payload?.success !== false) {
+      try {
+        const removed = await removeGalleryPhotos(gallery, removeIds);
+        if (removed) gallery.photos = gallery.photos.filter((p) => !removeIds.includes(String(p.id)));
+        // Tautkan foto BARU yang baru disimpan Mobile (file tidak disalin). Mobile menyimpan foto
+        // sesuai urutan kiriman: Foto Item yang dipertahankan dulu, lalu foto baru -> ambil N terakhir.
+        const progressId = Number(result.payload?.data?.progress_id) || 0;
+        const newCount = (req.files || []).length;
+        let newPaths = [];
+        if (progressId && newCount) {
+          const [rows] = await myWaschenPool.query(
+            'SELECT photo_path FROM tr_item_progress_photo WHERE progress_id = ? ORDER BY id ASC',
+            [progressId]
+          );
+          newPaths = rows.slice(-newCount).map((r) => r.photo_path);
+        }
+        const sync = await addQcLinksToGallery(gallery, newPaths, actor.employeeId);
+        if (sync.added || removed) {
+          emitDashboardRefresh('transaction:updated', {
+            outletId: gallery.detail.outlet_id,
+            transactionId: gallery.detail.transaction_id
+          });
+        }
+        result.payload = { ...result.payload, itemPhotos: { added: sync.added, skipped: sync.skipped, removed } };
+      } catch (syncErr) {
+        console.error('[qc-item-photo] sinkron Foto Item gagal:', syncErr);
+        result.payload = { ...result.payload, itemPhotos: { error: true } };
+      }
+    }
     return res.status(result.status).json(result.payload);
   } catch (error) {
     console.error('submitPosQc:', error);

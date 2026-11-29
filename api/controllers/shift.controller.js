@@ -154,6 +154,9 @@ const adoptOrphanTransactions = async (outletId, shiftId) => {
   return result.affectedRows || 0;
 };
 
+/** Jam paling awal Close Final (WIB, HH:MM). Samakan dengan FINAL_CLOSE_FROM di CloseShiftModal.jsx. */
+const FINAL_CLOSE_FROM = '16:30';
+
 export const AUTO_CLOSE_NOTE =
   'Ditutup otomatis oleh sistem: shift belum di-close sampai ganti hari (00:00 WIB). '
   + 'Kas & revenue memakai angka sistem, belum dihitung fisik.';
@@ -758,6 +761,21 @@ export const closeShift = async (req, res) => {
     }
     if (sn === 2 && resolvedCloseType !== 'Final') {
       return res.status(400).json({ success: false, message: 'Shift Siang harus close bertipe Final' });
+    }
+
+    // Close Final baru boleh mulai FINAL_CLOSE_FROM (WIB). Sebelumnya sering kepencet: Final
+    // mengunci outlet sampai besok (tidak bisa open shift lagi). Auto-close 23:59 tidak lewat sini.
+    if (resolvedCloseType === 'Final') {
+      const nowWib = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      }).format(new Date());
+      if (nowWib < FINAL_CLOSE_FROM) {
+        return res.status(400).json({
+          success: false,
+          message: `Close Final baru bisa dilakukan mulai jam ${FINAL_CLOSE_FROM}.`
+            + (sn === 1 ? ' Untuk serah terima, pilih Handover.' : '')
+        });
+      }
     }
 
     // Enforce jam close dari mst_time_shift (jika aktif)

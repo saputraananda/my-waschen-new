@@ -93,29 +93,40 @@ export default function BadgeShift({
       <button
         type="button"
         onClick={onOpenShift}
-        className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-left cursor-pointer transition-colors shadow-xs ${
+        className={`w-full flex items-center justify-between gap-2.5 sm:gap-3 px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-left cursor-pointer transition-colors shadow-xs ${
           afterOpenReminder
             ? 'bg-sky-50 border border-sky-300 hover:bg-sky-100 animate-pulse'
             : 'bg-amber-50 border border-amber-200 hover:bg-amber-100'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Wallet className={`h-5 w-5 shrink-0 ${afterOpenReminder ? 'text-sky-700' : 'text-amber-700'}`} />
-          <div className="min-w-0">
-            <span className={`text-xs font-black block truncate ${afterOpenReminder ? 'text-sky-900' : 'text-amber-900'}`}>
-              {afterOpenReminder
-                ? `Belum Open Shift — sudah lewat jam ${formatDot(shift1.open_time)}`
-                : 'Belum Open Shift'}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span className={`hidden min-[360px]:flex h-9 w-9 rounded-xl items-center justify-center shrink-0 ${
+            afterOpenReminder ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'
+          }`}>
+            <Wallet className="h-4.5 w-4.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <span className={`text-xs font-black block leading-tight ${afterOpenReminder ? 'text-sky-900' : 'text-amber-900'}`}>
+              Belum Open Shift
+              {afterOpenReminder && (
+                <span className="font-bold"> · lewat jam {formatDot(shift1.open_time)}</span>
+              )}
             </span>
-            <span className={`text-[10px] font-medium flex items-center gap-1 mt-0.5 ${afterOpenReminder ? 'text-sky-700' : 'text-amber-700'}`}>
-              <Clock className="h-3 w-3" />
-              {optional
-                ? 'Opsional — nota tetap bisa dibuat tanpa shift'
-                : 'Klik Order Baru atau badge ini untuk membuka sesi kas'}
+            <span className={`text-[10px] font-medium flex items-start gap-1 mt-0.5 leading-snug ${afterOpenReminder ? 'text-sky-700' : 'text-amber-700'}`}>
+              <Clock className="h-3 w-3 shrink-0 mt-px" />
+              {/* HP: teks pendek supaya tidak turun banyak baris */}
+              <span className="sm:hidden">
+                {optional ? 'Opsional, nota tetap bisa dibuat' : 'Ketuk untuk membuka sesi kas'}
+              </span>
+              <span className="hidden sm:inline">
+                {optional
+                  ? 'Opsional — nota tetap bisa dibuat tanpa shift'
+                  : 'Klik Order Baru atau badge ini untuk membuka sesi kas'}
+              </span>
             </span>
           </div>
         </div>
-        <span className={`px-3 py-1.5 text-white text-[10px] font-black rounded-xl shrink-0 ${
+        <span className={`px-2.5 sm:px-3 py-1.5 text-white text-[10px] font-black rounded-xl shrink-0 whitespace-nowrap ${
           afterOpenReminder ? 'bg-sky-600' : 'bg-amber-600'
         }`}>
           Open Shift

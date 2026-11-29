@@ -84,6 +84,12 @@ export default function LoginPage() {
 
     const navigate = useNavigate();
 
+    // Sudah login (mis. halaman ter-reload tepat setelah login berhasil): jangan tampilkan form kosong lagi.
+    // Token kadaluarsa tetap aman: request pertama dapat 401 -> interceptor logout & kembali ke sini.
+    useEffect(() => {
+        if (localStorage.getItem('token')) navigate('/', { replace: true });
+    }, [navigate]);
+
     // Set document title & Carousel timer
     useEffect(() => {
         document.title = 'Login | Waschen Laundry';
@@ -165,6 +171,11 @@ export default function LoginPage() {
                 window.dispatchEvent(new Event('waschen:auth-changed'));
 
                 setTimeout(() => {
+                    // Ada versi aplikasi baru yang ditunda selama mengetik: muat penuh supaya langsung pakai versi baru
+                    if (window.__waschenUpdatePending) {
+                        window.location.replace('/');
+                        return;
+                    }
                     navigate('/', { replace: true });
                 }, 2500);
             } else {

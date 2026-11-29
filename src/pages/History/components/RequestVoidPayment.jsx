@@ -1,3 +1,4 @@
+import { matchNotaNo, matchPhone } from '../../../utils/notaSearch.js';
 import React, { useMemo, useState } from 'react';
 import { formatName, formatEmployeeName } from '../../../utils/FormatName';
 import { ProofLink } from '../../../components/ImageLightbox.jsx';
@@ -47,7 +48,8 @@ export default function RequestVoidPayment({ requests = [] }) {
     const s = q.trim().toLowerCase();
     return requests
       .filter((r) => (filter === 'Semua' || r.status === filter)
-        && (!s || [r.order_no, r.customer_name, r.customer_phone, r.reason].some((v) => String(v || '').toLowerCase().includes(s))))
+        && (!s || matchNotaNo(r.order_no, s) || matchPhone(r.customer_phone, s)
+          || [r.customer_name, r.reason].some((v) => String(v || '').toLowerCase().includes(s))))
       .sort((a, b) => {
         const pa = a.status === 'Pending' ? 0 : 1;
         const pb = b.status === 'Pending' ? 0 : 1;

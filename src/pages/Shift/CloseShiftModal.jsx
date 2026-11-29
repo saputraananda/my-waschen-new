@@ -6,6 +6,12 @@ import { exportShiftTransactionsToExcel } from '../../utils/exportDailyReport.js
 import { Check, X, ClipboardCheck, Users, User, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import PinVerifyModal from './PinVerifyModal.jsx';
 
+// Close Final baru muncul mulai jam ini (WIB). Samakan dengan FINAL_CLOSE_FROM di shift.controller.js.
+const FINAL_CLOSE_FROM = '16:30';
+const nowWib = () => new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+}).format(new Date());
+
 export default function CloseShiftModal({
   shift,
   employeeId,
@@ -29,9 +35,17 @@ export default function CloseShiftModal({
     Number(shift?.shift_number) === 1 ? 'Handover' : 'Final'
   );
 
+  const [finalAllowed, setFinalAllowed] = useState(() => nowWib() >= FINAL_CLOSE_FROM);
+  useEffect(() => {
+    const t = setInterval(() => setFinalAllowed(nowWib() >= FINAL_CLOSE_FROM), 30000);
+    return () => clearInterval(t);
+  }, []);
+
   const shiftId = shift?.id;
   const isShiftPagi = Number(shift?.shift_number) === 1;
   const isFinalClose = closeType === 'Final';
+  // Shift Siang hanya bisa Final, jadi sebelum FINAL_CLOSE_FROM belum bisa di-close sama sekali.
+  const finalBlocked = isFinalClose && !finalAllowed;
   const isBackupCloser = Number(shift?.cashier_employee_id) !== Number(employeeId);
   const openerLabel = formatEmployeeName(shift?.opener_name, 'Kasir');
   const [cashierFilter, setCashierFilter] = useState('Semua');
@@ -186,6 +200,10 @@ export default function CloseShiftModal({
 
   const handleClose = async (e) => {
     e.preventDefault();
+    if (finalBlocked) {
+      setError(`Close Final baru bisa dilakukan mulai jam ${FINAL_CLOSE_FROM}.`);
+      return;
+    }
     if (!allVerified) {
       setError('Centang semua nota terlebih dahulu');
       return;
@@ -271,7 +289,7 @@ export default function CloseShiftModal({
             {isShiftPagi && (
               <div className="space-y-2">
                 <label className="text-[10px] font-bold text-slate-500 uppercase block">Tipe Closing *</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className={`grid grid-cols-1 gap-2 ${finalAllowed ? 'sm:grid-cols-2' : ''}`}>
                   <button
                     type="button"
                     onClick={() => setCloseType('Handover')}
@@ -288,6 +306,7 @@ export default function CloseShiftModal({
                       Serah terima ke shift siang. Frontliner berikutnya akan open shift 2.
                     </span>
                   </button>
+                  {finalAllowed && (
                   <button
                     type="button"
                     onClick={() => setCloseType('Final')}
@@ -304,13 +323,23 @@ export default function CloseShiftModal({
                       Kerja sendirian seharian / hanya 1 frontliner. Tutup final hari ini.
                     </span>
                   </button>
+                  )}
                 </div>
+                {!finalAllowed && (
+                  <p className="text-[10px] text-slate-400 font-medium">
+                    Pilihan Close Final muncul mulai jam {FINAL_CLOSE_FROM}.
+                  </p>
+                )}
               </div>
             )}
 
             {!isShiftPagi && (
-              <div className="px-3 py-2.5 bg-slate-50 border border-[#e0e0e0] rounded-xl text-[11px] font-bold text-slate-600">
-                Closing Final Shift Siang — menutup hari operasional outlet.
+              <div className={`px-3 py-2.5 border rounded-xl text-[11px] font-bold ${finalAllowed
+                ? 'bg-slate-50 border-[#e0e0e0] text-slate-600'
+                : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                {finalAllowed
+                  ? 'Closing Final Shift Siang — menutup hari operasional outlet.'
+                  : `Shift Siang hanya bisa Close Final, dan baru bisa mulai jam ${FINAL_CLOSE_FROM}.`}
               </div>
             )}
 
@@ -491,7 +520,7 @@ export default function CloseShiftModal({
             </span>
             <button
               type="submit"
-              disabled={submitting || !allVerified}
+              disabled={submitting || !allVerified || finalBlocked}
               className="px-6 py-3 bg-[#5f1340] hover:bg-[#4d0f33] text-white font-black rounded-2xl text-xs disabled:opacity-50 cursor-pointer"
             >
               {submitting

@@ -1,3 +1,4 @@
+import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { applyTransactionSpendingUpdate } from '../utils/spendingTier.js';
@@ -800,10 +801,23 @@ export const getTransactions = async (req, res) => {
       params.push(category);
     }
 
+    // Fitur Estimasi (Riwayat): nota per tanggal estimasi selesai / yang terlambat
+    if (req.query.exclude_cancelled === '1') sql += ' AND COALESCE(t.work_status, 0) > 0';
+    const estDate = dateRe.test(String(req.query.est_date || '')) ? req.query.est_date : null;
+    if (estDate) {
+      sql += ' AND t.estimated_finished_at >= ? AND t.estimated_finished_at < DATE_ADD(?, INTERVAL 1 DAY)';
+      params.push(`${estDate} 00:00:00`, `${estDate} 00:00:00`);
+    }
+    if (req.query.est_overdue === '1') {
+      // Estimasi sudah lewat tapi belum Selesai (work_status 100) dan tidak dibatalkan
+      sql += ' AND t.estimated_finished_at < NOW() AND t.work_status > 0 AND t.work_status < 100';
+    }
+
     if (search && search.trim()) {
+      // Angka saja = nomor nota dicocokkan dari digit terakhir (lihat utils/notaSearch.js)
       sql += ' AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ? OR sp.name LIKE ?)';
-      const s = `%${search.trim()}%`;
-      params.push(s, s, s, s);
+      const sp = notaSearchPatterns(search);
+      params.push(sp.nota, sp.text, sp.phone, sp.text);
     }
 
     // Paginasi server (page_size diisi): Riwayat bisa menampilkan semua periode tanpa menarik semua nota.
@@ -2417,7 +2431,8 @@ export const deleteItemPhoto = async (req, res) => {
       'SELECT COUNT(*) AS n FROM tr_transaction_detail_photo WHERE photo_url = ?',
       [photo.photo_url]
     );
-    if (!Number(stillUsed.n)) await safeUnlinkUploadUrl(photo.photo_url);
+    // Foto tautan ke Waschen Mobile (bukti QC Frontliner) bukan file POS: jangan dihapus filenya
+    if (!Number(stillUsed.n) && !/^https?:\/\//i.test(String(photo.photo_url))) await safeUnlinkUploadUrl(photo.photo_url);
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
 

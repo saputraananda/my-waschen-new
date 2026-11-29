@@ -29,6 +29,9 @@ const WhatsAppIcon = ({ className = 'h-3.5 w-3.5' }) => (
   </svg>
 );
 
+/** Laptop: tampilan tabel lama. false = card (sama dengan HP) atas permintaan user. */
+const SHOW_TABLE_DESKTOP = false;
+
 const renderTierBadge = (tier) => {
   switch (tier) {
     case 'VIP':
@@ -53,6 +56,15 @@ const renderMembershipBadge = (tier) => {
       <span className="inline-flex items-center gap-1.5 bg-cyan-50 text-cyan-900 border border-cyan-200 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
         <Gem className="h-3.5 w-3.5 text-cyan-600 shrink-0" />
         <span>Diamond</span>
+      </span>
+    );
+  }
+
+  if (/platinum/i.test(clean)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-300 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
+        <Crown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+        <span>Platinum</span>
       </span>
     );
   }
@@ -353,7 +365,119 @@ export default function ListCustomer({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Card pelanggan: HP/tablet & laptop (laptop kolom lebih banyak). Tabel lama: SHOW_TABLE_DESKTOP */}
+          <div className={`${SHOW_TABLE_DESKTOP ? 'lg:hidden ' : ''}flex flex-col gap-3 min-w-0`}>
+            <select
+              value={sortBy ? `${sortBy}:${sortDir}` : ''}
+              onChange={(e) => {
+                const [col, dir] = e.target.value.split(':');
+                setPage(1);
+                setSortBy(col || '');
+                setSortDir(dir || 'desc');
+              }}
+              className="w-full lg:w-64 lg:self-end px-3 py-2 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl text-xs font-bold text-[#313030] outline-none focus:border-[#5f1340] cursor-pointer"
+              title="Urutkan pelanggan"
+            >
+              <option value="">Urutkan: Bawaan</option>
+              <option value="total_orders:desc">Transaksi terbanyak</option>
+              <option value="total_orders:asc">Transaksi tersedikit</option>
+              <option value="last_transaction_at:desc">Transaksi terbaru</option>
+              <option value="last_transaction_at:asc">Transaksi terlama</option>
+              <option value="created_at:desc">Terdaftar terbaru</option>
+              <option value="created_at:asc">Terdaftar terlama</option>
+            </select>
+
+            {loading ? (
+              <div className="py-10 text-center text-slate-400 font-bold text-xs">
+                <Loader2 className="h-5 w-5 animate-spin inline-block mr-2" />Memuat...
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 font-bold text-xs">
+                Tidak ada pelanggan pada filter cabang / tier ini.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 lg:gap-4">
+                {rows.map((cust, idx) => (
+                  <div
+                    key={cust.dbId || cust.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openCustomerDetail(cust)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') openCustomerDetail(cust); }}
+                    className="bg-white border border-[#e0e0e0]/80 rounded-2xl p-4 shadow-2xs flex flex-col gap-3 min-w-0 cursor-pointer transition-colors hover:border-[#5f1340]/30 active:bg-[#5f1340]/[0.03]"
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-black text-slate-400">#{(page - 1) * PAGE_SIZE + idx + 1}</p>
+                        <p className="text-[15px] lg:text-lg font-black text-[#313030] leading-tight break-words">{formatName(cust.name)}</p>
+                        {cust.place && (
+                          <p className="mt-1 text-[11px] lg:text-sm font-bold text-[#5f1340] leading-snug line-clamp-2 break-words">{cust.place}</p>
+                        )}
+                      </div>
+                      <div className="shrink-0 flex flex-col items-end gap-1">
+                        {renderTierBadge(normalizeTier(cust.tier))}
+                        {cust.membershipTier && renderMembershipBadge(cust.membershipTier)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1 min-w-0 text-xs">
+                      {cust.phone && cust.phone !== '-' ? (
+                        <button
+                          type="button"
+                          onClick={(e) => openWhatsApp(e, cust.phone)}
+                          className="self-start inline-flex items-center gap-1.5 text-emerald-700 font-bold hover:underline cursor-pointer"
+                          title={`Chat WhatsApp ${cust.phone}`}
+                        >
+                          <span className="text-emerald-600"><WhatsAppIcon /></span>
+                          <span className="font-mono">{cust.phone}</span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 min-w-0">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{cust.homeBranch || '-'}</span>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Transaksi</p>
+                        <p className="font-black text-slate-700">{cust.trxCount || 0}X</p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Terdaftar</p>
+                        <p className="font-bold text-slate-600 text-[11px]">{cust.registeredAt || '-'}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Terakhir</p>
+                        <p className="font-bold text-slate-600 text-[11px]">{cust.trxCount > 0 ? (cust.lastTrx || '-') : '-'}</p>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#e0e0e0]/60 flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => onEditCustomer?.(cust)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#e0e0e0] bg-white hover:bg-slate-50 text-slate-600 text-[11px] font-black transition-all cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Ubah
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCustomerDetail(cust)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#5f1340]/20 bg-white hover:bg-[#5f1340] hover:text-white text-[#5f1340] text-[11px] font-black transition-all cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> Detail
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className={SHOW_TABLE_DESKTOP ? 'hidden lg:block overflow-x-auto' : 'hidden'}>
             <table className="w-full min-w-[900px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-[#f8f8f8] text-slate-400 font-extrabold uppercase text-[10px] border-b border-[#e0e0e0] whitespace-nowrap">

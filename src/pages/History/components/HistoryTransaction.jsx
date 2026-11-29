@@ -27,7 +27,9 @@ import {
   MessageCircle,
   ChevronDown,
   Store,
-  Loader2
+  Loader2,
+  LayoutList,
+  LayoutGrid
 } from 'lucide-react';
 import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
@@ -47,6 +49,9 @@ import { mapDbTransactionToReceipt } from '../../../utils/printerSettings.js';
 import RefundRequestModal from './RefundRequestModal.jsx';
 import { ProofLink } from '../../../components/ImageLightbox.jsx';
 
+/** Pilihan tampilan Tabel/Card (laptop) — disembunyikan sementara atas permintaan user. */
+const SHOW_VIEW_TOGGLE = false;
+
 /** Tab antrean (Proses/Selesai · bayar) — disembunyikan sementara atas permintaan user. */
 const SHOW_QUEUE_TABS = false;
 
@@ -64,7 +69,18 @@ export default function HistoryTransaction({
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [isLacakModalOpen, setIsLacakModalOpen] = useState(false);
-  const [paymentFilter, setPaymentFilter] = useState('Semua'); // Semua | Lunas | DP | Outstanding (= enum payment_status)
+  // Tampilan laptop/komputer: 'card' (bawaan, sama dengan card HP) | 'table'. Diingat per perangkat.
+  const [savedViewMode, setViewModeState] = useState(() => {
+    try { return localStorage.getItem('riwayatViewMode') === 'table' ? 'table' : 'card'; } catch { return 'card'; }
+  });
+  // Tombol Tabel/Card disembunyikan sementara -> selalu Card. Ubah SHOW_VIEW_TOGGLE untuk menampilkan lagi.
+  const viewMode = SHOW_VIEW_TOGGLE ? savedViewMode : 'card';
+  const setViewMode = (mode) => {
+    setViewModeState(mode);
+    try { localStorage.setItem('riwayatViewMode', mode); } catch { /* abaikan */ }
+  };
+  // Default Outstanding (belum bayar); tombol: Outstanding | DP | Lunas | Semua (= enum payment_status)
+  const [paymentFilter, setPaymentFilter] = useState('Outstanding');
   const [activeFilterTab, setActiveFilterTab] = useState('Semua'); // Kategori antrean nota (NOTA_QUEUE_TABS)
   const [selectedBranchFilter, setSelectedBranchFilter] = useState(localStorage.getItem('activeOutletName') || 'Semua');
   // Default semua periode; daftar tetap ringan karena diambil per halaman dari server.
@@ -111,7 +127,7 @@ export default function HistoryTransaction({
     ? undefined
     : (outlets.find((o) => (o.full_name || o.name) === selectedBranchFilter)?.id ?? outletId);
 
-  // Cari = semua periode, supaya nota lama langsung ketemu tanpa ganti filter tanggal.
+  // Cari = di atas semua filter tanggal & pembayaran: hasil pencarian tidak dibatasi keduanya.
   const searchAllPeriods = Boolean(debouncedSearch);
   const dateWindow = searchAllPeriods || dateMode === 'all'
     ? {}
@@ -129,7 +145,7 @@ export default function HistoryTransaction({
         date_from: dateWindow.start || undefined,
         date_to: dateWindow.end || undefined,
         delete_requested: 'exclude',
-        payment_status: paymentFilter !== 'Semua' ? paymentFilter : undefined,
+        payment_status: !searchAllPeriods && paymentFilter !== 'Semua' ? paymentFilter : undefined,
         search: debouncedSearch || undefined,
         page,
         page_size: pageSize
@@ -500,7 +516,7 @@ export default function HistoryTransaction({
 
       showAlert(isVoid
         ? { title: 'Request Hapus Pelunasan Dikirim', message: res.data?.message || `Pengajuan hapus pelunasan nota ${deleteModalOrder.id} dikirim (Status: Pending)`, type: 'success' }
-        : { title: 'Request Delete Dikirim', message: `Pengajuan hapus nota ${deleteModalOrder.id} telah dikirim (Status: Pending)`, type: 'success' });
+        : { title: 'Request Hapus Dikirim', message: `Pengajuan hapus nota ${deleteModalOrder.id} telah dikirim (Status: Pending)`, type: 'success' });
       setDeleteModalOrder(null);
       setDeleteReason('');
       setDeleteAttachment(null);
@@ -508,7 +524,7 @@ export default function HistoryTransaction({
       onDeleteRequested?.();
     } catch (err) {
       console.error('Gagal pengajuan hapus nota:', err);
-      showAlert({ title: 'Gagal Request Delete', message: err.response?.data?.message || 'Terjadi kesalahan sistem', type: 'error' });
+      showAlert({ title: 'Gagal Request Hapus', message: err.response?.data?.message || 'Terjadi kesalahan sistem', type: 'error' });
     } finally {
       setIsSubmittingDelete(false);
     }
@@ -670,7 +686,7 @@ export default function HistoryTransaction({
                               setDeleteModalOrder(order);
                             }}
                             className="p-2 rounded-xl border border-rose-200 bg-rose-50/80 hover:bg-rose-600 hover:text-white text-rose-700 transition-all cursor-pointer shadow-2xs inline-flex items-center justify-center group/del"
-                            title="Ajukan Hapus Nota (Request Delete)"
+                            title="Ajukan Hapus Nota (Request Hapus)"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -689,10 +705,31 @@ export default function HistoryTransaction({
               <span className="px-2.5 py-0.5 rounded-full bg-[#5f1340]/10 text-[#5f1340] text-[10px] font-black border border-[#5f1340]/15">
                 {totalCount.toLocaleString('id-ID')} Order
               </span>
+              {/* Pilihan tampilan (komputer). HP selalu card. */}
+              {SHOW_VIEW_TOGGLE && (
+              <div role="group" aria-label="Tampilan riwayat" className="hidden lg:inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg">
+                {[
+                  { key: 'table', label: 'Tabel', Icon: LayoutList },
+                  { key: 'card', label: 'Card', Icon: LayoutGrid }
+                ].map(({ key, label, Icon }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={viewMode === key}
+                    onClick={() => setViewMode(key)}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                      viewMode === key ? 'bg-white text-[#5f1340] shadow-xs' : 'text-slate-500 hover:text-[#313030]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" /> {label}
+                  </button>
+                ))}
+              </div>
+              )}
             </div>
           </div>
 
-          {(dateMode !== 'all' || paymentFilter !== 'Semua' || selectedBranchFilter !== (localStorage.getItem('activeOutletName') || 'Semua') || activeFilterTab !== 'Semua' || searchQuery) && (
+          {(dateMode !== 'all' || paymentFilter !== 'Outstanding' || selectedBranchFilter !== (localStorage.getItem('activeOutletName') || 'Semua') || activeFilterTab !== 'Semua' || searchQuery) && (
             <button
               type="button"
               onClick={() => {
@@ -700,7 +737,7 @@ export default function HistoryTransaction({
                 setRangeStart('');
                 setRangeEnd('');
                 setCutoffMonth(getCutoffMonthKey());
-                setPaymentFilter('Semua');
+                setPaymentFilter('Outstanding');
                 setSelectedBranchFilter(localStorage.getItem('activeOutletName') || 'Semua');
                 setActiveFilterTab('Semua');
                 setSearchQuery('');
@@ -749,9 +786,9 @@ export default function HistoryTransaction({
             </button>
           </div>
 
-          {/* Cabang + Bayar: dua kolom sama lebar di HP */}
-          <div className="grid grid-cols-2 gap-2 xl:flex xl:shrink-0">
-            <label className="relative min-w-0 xl:w-52">
+          {/* Cabang (penuh di HP) */}
+          <div className="xl:shrink-0">
+            <label className="relative block min-w-0 xl:w-52">
               <span className="sr-only">Filter cabang</span>
               <Store className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
               <select
@@ -770,28 +807,32 @@ export default function HistoryTransaction({
               <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
             </label>
 
-            <label className="relative min-w-0 xl:w-44">
-              <span className="sr-only">Filter status bayar</span>
-              <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
-              <select
-                value={paymentFilter}
-                onChange={(e) => setPaymentFilter(e.target.value)}
-                className={`appearance-none w-full h-10 pl-8 pr-8 border rounded-xl outline-none focus:border-[#5f1340] text-xs font-bold cursor-pointer truncate ${
-                  paymentFilter !== 'Semua' ? 'border-[#5f1340]/40 bg-[#5f1340]/5 text-[#5f1340]' : 'border-[#e0e0e0] bg-white text-[#313030]'
-                }`}
-                title="Filter status bayar"
-              >
-                <option value="Semua">Semua Bayar</option>
-                <option value="Lunas">Lunas</option>
-                <option value="DP">DP</option>
-                <option value="Outstanding">Outstanding</option>
-              </select>
-              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
-            </label>
           </div>
 
-          {/* Periode */}
-          <div className="xl:shrink-0">
+          {/* Status bayar: tombol langsung (tanpa dropdown), 4 kolom rata di HP */}
+          <div role="group" aria-label="Filter status bayar" title={searchAllPeriods ? 'Diabaikan selama mencari' : undefined} className={`grid grid-cols-[1.6fr_1fr_1fr_1fr] gap-1 p-1 bg-slate-100 rounded-xl xl:shrink-0 transition-opacity ${searchAllPeriods ? 'opacity-40' : ''}`}>
+            {[
+              { key: 'Outstanding', label: 'Outstanding', active: 'bg-rose-600 text-white' },
+              { key: 'DP', label: 'DP', active: 'bg-amber-500 text-white' },
+              { key: 'Lunas', label: 'Lunas', active: 'bg-emerald-600 text-white' },
+              { key: 'Semua', label: 'Semua', active: 'bg-[#5f1340] text-white' }
+            ].map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                aria-pressed={paymentFilter === b.key}
+                onClick={() => setPaymentFilter(b.key)}
+                className={`h-8 px-1.5 xl:px-3 rounded-lg text-[11px] font-black whitespace-nowrap transition-colors cursor-pointer ${
+                  paymentFilter === b.key ? `${b.active} shadow-xs` : 'text-slate-500 hover:text-[#313030] hover:bg-white'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Periode (redup = diabaikan selama mencari) */}
+          <div className={`xl:shrink-0 transition-opacity ${searchAllPeriods ? 'opacity-40' : ''}`} title={searchAllPeriods ? 'Diabaikan selama mencari' : undefined}>
             <DateModeFilter
               allowAll
               mode={dateMode}
@@ -807,12 +848,6 @@ export default function HistoryTransaction({
           </div>
         </div>
       </div>
-
-      {searchAllPeriods && dateMode !== 'all' && (
-        <div className="px-5 py-2 border-b border-[#e0e0e0]/60 bg-amber-50/60 text-[11px] font-bold text-amber-800">
-          Pencarian mencakup semua periode — filter tanggal diabaikan selama mencari.
-        </div>
-      )}
 
       {/* Tab antrean — DISEMBUNYIKAN sementara di semua layar (permintaan user). Ubah SHOW_QUEUE_TABS untuk menampilkan lagi. */}
       {SHOW_QUEUE_TABS && (
@@ -874,7 +909,8 @@ export default function HistoryTransaction({
           </span>
         </div>
       )}
-      <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50/40">
+      {/* Card: HP/tablet selalu; laptop bila tampilan Card (desain sama, kolom lebih banyak) */}
+      <div className={`${viewMode === 'card' ? 'grid' : 'grid lg:hidden'} grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 lg:gap-4 p-3 lg:p-5 bg-slate-50/40`}>
         {displayOrders.map((order) => {
           const workStatus = order.progressStatus || order.workStatus || 'Antrean';
           const pctTone = percentageTone(getWorkPercentage(workStatus));
@@ -892,7 +928,7 @@ export default function HistoryTransaction({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-mono font-black text-[#5f1340] text-sm tracking-tight break-all">{order.id}</p>
+                  <p className="font-mono font-black text-[#5f1340] text-sm lg:text-base tracking-tight break-all">{order.id}</p>
                   <div className="mt-1 flex flex-wrap gap-1 empty:hidden">{renderOrderBadges(order)}</div>
                 </div>
                 <span
@@ -904,9 +940,9 @@ export default function HistoryTransaction({
               </div>
 
               <div className="min-w-0">
-                <p className="text-[15px] font-black text-[#313030] leading-tight break-words">{formatName(order.customerName)}</p>
+                <p className="text-[15px] lg:text-lg font-black text-[#313030] leading-tight break-words">{formatName(order.customerName)}</p>
                 {hasAddress && (
-                  <p className="mt-1 text-[11px] font-medium text-slate-500 leading-snug line-clamp-2 break-words" title={order.customerAddress}>
+                  <p className="mt-1 text-[11px] lg:text-sm font-medium text-slate-500 leading-snug line-clamp-2 break-words" title={order.customerAddress}>
                     {order.customerAddress}
                   </p>
                 )}
@@ -915,10 +951,14 @@ export default function HistoryTransaction({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
-                <div>
+              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
+                <div className="min-w-0">
                   <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Buat Nota</p>
                   {renderWhen(order.rawDate)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Selesai</p>
+                  {renderWhen(order.estimatedFinishedAt)}
                 </div>
                 <div>
                   <p className="text-[9px] uppercase font-extrabold text-slate-400 tracking-wider mb-0.5">Pelunasan</p>
@@ -941,12 +981,14 @@ export default function HistoryTransaction({
           );
         })}
       </div>
-      <div className="hidden lg:block overflow-x-auto">
+
+      <div className={viewMode === 'card' ? 'hidden' : 'hidden lg:block overflow-x-auto'}>
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-[#e0e0e0]/70 text-[10px] uppercase font-extrabold text-slate-400 tracking-wider bg-slate-50/70">
               <th className="py-3.5 px-6">No. Struk Nota</th>
               <th className="py-3.5 px-6">Buat Nota</th>
+              <th className="py-3.5 px-6" title="Estimasi selesai">Selesai</th>
               <th className="py-3.5 px-6 text-center">Pelanggan</th>
               <th className="py-3.5 px-6 text-center">No. WhatsApp</th>
               <th className="py-3.5 px-6 text-center">Status Pengerjaan</th>
@@ -979,6 +1021,11 @@ export default function HistoryTransaction({
 
                     <td className="py-3.5 px-6 whitespace-nowrap">
                       {renderWhen(order.rawDate)}
+                    </td>
+
+                    {/* Selesai = estimasi selesai nota */}
+                    <td className="py-3.5 px-6 whitespace-nowrap">
+                      {renderWhen(order.estimatedFinishedAt)}
                     </td>
 
                     {/* Pelanggan */}

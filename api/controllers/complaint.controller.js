@@ -1,3 +1,4 @@
+import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
 import mysql from 'mysql2/promise';
 
@@ -41,6 +42,8 @@ export async function searchComplaintNota(req, res) {
     const q = String(req.query.q || '').trim();
     if (!q) return res.json({ success: true, data: [] });
     const like = `%${q}%`;
+    // Angka saja = nomor nota dicocokkan dari digit terakhir
+    const notaLike = notaSearchPatterns(q).nota;
 
     const [pos] = await myWaschenPool.query(
       `SELECT t.order_no AS no_nota, c.name AS customer_nama
@@ -49,7 +52,7 @@ export async function searchComplaintNota(req, res) {
        WHERE t.order_no LIKE ? OR c.name LIKE ?
        ORDER BY t.id DESC
        LIMIT 20`,
-      [like, like]
+      [notaLike, like]
     );
 
     let legacy = [];
@@ -63,7 +66,7 @@ export async function searchComplaintNota(req, res) {
            GROUP BY no_nota, customer_nama
            ORDER BY no_nota ASC
            LIMIT 20`,
-          [like]
+          [notaLike]
         );
         legacy = rows;
       } catch (err) {

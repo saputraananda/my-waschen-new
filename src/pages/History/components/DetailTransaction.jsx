@@ -940,8 +940,8 @@ export default function DetailTransaction() {
               </div>
             </div>
 
-            {/* Item Transaksi — referensi UI card expandable */}
-            <div className="bg-white border border-[#e0e0e0] rounded-3xl p-5 shadow-2xs">
+            {/* Item Transaksi — referensi UI card expandable (HP: padding tipis supaya kartu item lebar) */}
+            <div className="bg-white border border-[#e0e0e0] rounded-3xl p-3 sm:p-5 shadow-2xs">
               <div className="mb-4">
                 <h2 className="text-base font-black text-[#313030]">Item Transaksi</h2>
                 <p className="text-[11px] text-slate-400 mt-0.5">
@@ -972,7 +972,7 @@ export default function DetailTransaction() {
                       }`}
                     >
                       {/* Row header */}
-                      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 bg-white">
+                      <div className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 bg-white">
                         <button
                           type="button"
                           onClick={() => setExpandedItemId(isOpen ? null : it.id)}
@@ -982,13 +982,13 @@ export default function DetailTransaction() {
                             {idx + 1}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-black text-sm text-[#313030] group-hover:text-[#5f1340] transition-colors truncate">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-black text-sm text-[#313030] group-hover:text-[#5f1340] transition-colors break-words leading-snug min-w-0">
                                 {it.serviceName}
                               </span>
                               {isOpen
-                                ? <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                                : <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
+                                ? <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                : <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />}
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                               {codeBadge && (
@@ -1040,7 +1040,7 @@ export default function DetailTransaction() {
 
                       {/* Expanded detail */}
                       {isOpen && (
-                        <div className="px-3.5 sm:px-4 pb-4 pt-1 border-t border-[#e0e0e0]/80 bg-[#fafafa]">
+                        <div className="px-3 sm:px-4 pb-4 pt-1 border-t border-[#e0e0e0]/80 bg-[#fafafa]">
                           <div className="flex flex-col lg:flex-row gap-3">
                             {/* Photo */}
                             <div className="shrink-0 w-full lg:w-[260px] min-w-0">
@@ -1068,72 +1068,64 @@ export default function DetailTransaction() {
                               />
                             </div>
 
-                            {/* Specs grid */}
-                            <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
-                              {[
-                                { label: 'Merk / Brand', value: it.brand },
-                                { label: 'Warna', value: it.color },
-                                { label: 'Material', value: it.material },
-                                { label: 'Ukuran', value: it.size },
-                                { label: 'Metode Cuci', value: methodLabel },
-                                { label: 'Pengambilan', value: pickupLabel }
-                              ].map((field) => (
-                                <div
-                                  key={field.label}
-                                  className="bg-white border border-[#e0e0e0] rounded-xl px-2.5 py-2"
-                                >
-                                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                                    {field.label}
-                                  </span>
-                                  <span className="font-bold text-[#313030] mt-0.5 block truncate">
-                                    {field.value || '-'}
-                                  </span>
-                                </div>
-                              ))}
+                            {/* Detail item: satu kartu ringkas (HP tidak penuh kotak-kotak) */}
+                            <div className="flex-1 min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3">
+                              <div className="flex items-center justify-between gap-2 mb-2">
+                                <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider">Detail Item</span>
+                                <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${
+                                  isDone ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'
+                                }`}>
+                                  {isDone ? 'Selesai' : 'Belum selesai'}
+                                </span>
+                              </div>
+                              <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2.5 text-[11px]">
+                                {[
+                                  { label: 'Merk / Brand', value: it.brand },
+                                  { label: 'Warna', value: it.color },
+                                  { label: 'Material', value: it.material },
+                                  { label: 'Ukuran', value: it.size },
+                                  { label: 'Metode Cuci', value: methodLabel },
+                                  { label: 'Pengambilan', value: pickupLabel }
+                                ].map((field) => {
+                                  const empty = !field.value || field.value === '-';
+                                  return (
+                                    <div key={field.label} className="min-w-0">
+                                      <dt className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">{field.label}</dt>
+                                      <dd className={`mt-0.5 break-words leading-snug ${empty ? 'font-semibold text-slate-300' : 'font-bold text-[#313030]'}`}>
+                                        {empty ? '—' : field.value}
+                                      </dd>
+                                    </div>
+                                  );
+                                })}
+                              </dl>
                             </div>
                           </div>
 
-                          {/* Pricing row */}
-                          <div className="grid grid-cols-3 gap-2 mt-3">
-                            <div className="bg-white border border-[#e0e0e0] rounded-xl px-2.5 py-2">
-                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Qty</span>
-                              <span className="font-black text-sm text-[#313030]">{it.qtyDisplay}</span>
-                            </div>
-                            <div className="bg-white border border-[#e0e0e0] rounded-xl px-2.5 py-2">
-                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Harga Satuan</span>
-                              <span className="font-black text-sm text-[#313030]">
-                                Rp {it.unitPrice.toLocaleString('id-ID')}
+                          {/* Harga: satu baris Qty x Harga = Subtotal */}
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-[#5f1340]/[0.05] border border-[#5f1340]/15 rounded-2xl px-3.5 py-2.5">
+                            <div className="min-w-0">
+                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Qty × Harga Satuan</span>
+                              <span className="text-xs font-bold text-[#313030] whitespace-nowrap">
+                                {it.qtyDisplay} × Rp {it.unitPrice.toLocaleString('id-ID')}
                               </span>
                             </div>
-                            <div className="bg-[#5f1340]/[0.06] border border-[#5f1340]/20 rounded-xl px-2.5 py-2">
+                            <div className="text-right ml-auto">
                               <span className="text-[9px] font-bold text-[#5f1340]/70 uppercase tracking-wider block">Subtotal</span>
-                              <span className="font-black text-sm text-[#5f1340]">
+                              <span className="text-base font-black text-[#5f1340] whitespace-nowrap">
                                 Rp {it.subtotal.toLocaleString('id-ID')}
                               </span>
                             </div>
                           </div>
 
-                          {/* Notes + selesai */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
-                            <div className="sm:col-span-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
-                              <span className="text-[9px] font-bold text-amber-800/70 uppercase tracking-wider block">
-                                Kondisi / Catatan
-                              </span>
-                              <span className="text-[11px] font-bold text-amber-950 mt-0.5 block">
-                                {noteText}
-                              </span>
+                          {/* Kondisi / catatan */}
+                          {it.note && it.note !== '-' ? (
+                            <div className="mt-3 bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5">
+                              <span className="text-[9px] font-bold text-amber-800/70 uppercase tracking-wider block">Kondisi / Catatan</span>
+                              <span className="text-[11px] font-bold text-amber-950 mt-0.5 block break-words">{noteText}</span>
                             </div>
-                            <div className="bg-white border border-[#e0e0e0] rounded-xl px-3 py-2.5">
-                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                                Selesai Item
-                              </span>
-                              <span className={`text-[11px] font-black mt-0.5 block ${
-                                isDone ? 'text-emerald-700' : 'text-slate-600'
-                              }`}>
-                                {isDone ? 'Selesai' : 'Belum selesai'}
-                              </span>
-                            </div>
-                          </div>
+                          ) : (
+                            <p className="mt-3 px-1 text-[11px] font-semibold text-slate-400">{noteText}</p>
+                          )}
 
                           {/* Alur pengerjaan: QC produksi + riwayat Smartlink */}
                           <div className="mt-3">

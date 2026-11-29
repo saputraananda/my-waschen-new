@@ -49,6 +49,17 @@ function reloadForUpdate() {
     const path = window.location.pathname;
     if (path.startsWith('/transaction') && !path.startsWith('/transaction/complete')) return;
 
+    // Halaman login: jangan hapus username/password yang sedang diketik. Update ditunda dan dipasang
+    // lewat muat penuh saat login berhasil (LoginPage membaca window.__waschenUpdatePending).
+    const onLogin = path.startsWith('/login');
+    if (onLogin && !localStorage.getItem('token')) {
+        const typing = ['login-username', 'login-password'].some((id) => document.getElementById(id)?.value);
+        if (typing) {
+            window.__waschenUpdatePending = true;
+            return;
+        }
+    }
+
     const now = Date.now();
     let times = [];
     try {
@@ -58,6 +69,11 @@ function reloadForUpdate() {
     try {
         sessionStorage.setItem(SW_RELOAD_KEY, JSON.stringify([...times, now]));
     } catch { /* abaikan */ }
+    // Baru saja login (token sudah tersimpan, masih di modal sukses): langsung masuk ke beranda versi baru
+    if (onLogin && localStorage.getItem('token')) {
+        window.location.replace('/');
+        return;
+    }
     window.location.reload();
 }
 

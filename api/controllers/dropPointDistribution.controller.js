@@ -1,3 +1,4 @@
+import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { consumeServiceBom, reverseServiceBomUsage } from '../utils/inventoryStock.js';
@@ -87,7 +88,8 @@ export const getDropPointItems = async (req, res) => {
     if (filter === 'assigned') where += ' AND d.production_outlet_id IS NOT NULL';
     if (search) {
       where += ' AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      const sp = notaSearchPatterns(search);
+      params.push(sp.nota, sp.text, sp.phone);
     }
 
     const [rows] = await myWaschenPool.query(

@@ -1,3 +1,4 @@
+import { matchNotaNo, matchPhone } from '../../../utils/notaSearch.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
@@ -206,9 +207,9 @@ export default function RequestRefundTransaction({ outletId }) {
     return rows
       .filter((r) => {
         const matchesSearch = !q
-          || String(r.order_no || '').toLowerCase().includes(q)
+          || matchNotaNo(r.order_no, q)
           || String(r.customer_name || '').toLowerCase().includes(q)
-          || String(r.customer_phone || '').includes(q)
+          || matchPhone(r.customer_phone, q)
           || String(r.reason || '').toLowerCase().includes(q);
         return matchesSearch && (statusFilter === 'Semua' || r.status === statusFilter);
       })

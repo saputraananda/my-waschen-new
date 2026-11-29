@@ -1,3 +1,4 @@
+import { matchNotaNo } from '../../utils/notaSearch.js';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -375,7 +376,7 @@ export default function Dashboard() {
 
   // Filter and search orders list
   const filteredOrders = outletOrders.filter(order => {
-    const matchesSearch = order.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    const matchesSearch = matchNotaNo(order.id, searchQuery) ||
       order.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       order.serviceType.toLowerCase().includes(searchQuery.toLowerCase());
 

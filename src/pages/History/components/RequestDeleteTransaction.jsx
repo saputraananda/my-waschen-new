@@ -1,3 +1,4 @@
+import { matchNotaNo, matchPhone } from '../../../utils/notaSearch.js';
 import React, { useMemo, useState } from 'react';
 import { formatName, formatEmployeeName } from '../../../utils/FormatName';
 import { ProofLink } from '../../../components/ImageLightbox.jsx';
@@ -83,9 +84,9 @@ export default function RequestDeleteTransaction({ transactions }) {
     return deleteRequests
       .filter((t) => {
         const matchesSearch = !q
-          || t.id.toLowerCase().includes(q)
+          || matchNotaNo(t.id, q)
           || t.customerName.toLowerCase().includes(q)
-          || t.customerPhone.includes(q)
+          || matchPhone(t.customerPhone, q)
           || (t.deleteReason && t.deleteReason.toLowerCase().includes(q));
         const matchesApproval = approvalFilter === 'Semua'
           || (approvalFilter === 'Pending' && isPendingStatus(t.deleteApprovalStatus))
@@ -104,7 +105,7 @@ export default function RequestDeleteTransaction({ transactions }) {
   const pagination = usePagination(filteredRequests, `${searchQuery}|${approvalFilter}|${deleteRequests.length}`);
 
   const cards = [
-    { label: 'Total Request Delete', value: deleteRequests.length, note: 'Pengajuan hapus nota', Icon: Trash2, box: 'border-[#e0e0e0]', icon: 'bg-rose-50 text-rose-700', text: 'text-[#313030]', labelText: 'text-slate-400' },
+    { label: 'Total Request Hapus', value: deleteRequests.length, note: 'Pengajuan hapus nota', Icon: Trash2, box: 'border-[#e0e0e0]', icon: 'bg-rose-50 text-rose-700', text: 'text-[#313030]', labelText: 'text-slate-400' },
     { label: 'Pending Approval', value: pendingCount, note: 'Menunggu konfirmasi App Utama', Icon: Clock, box: 'border-amber-200 bg-gradient-to-r from-amber-50/40 via-white to-amber-50/20', icon: 'bg-amber-100 text-amber-800', text: 'text-amber-900', labelText: 'text-amber-800' },
     { label: 'Approved / Disetujui', value: approvedCount, note: 'Sudah disetujui admin, keluar dari pendapatan', Icon: CheckCircle2, box: 'border-emerald-200 bg-gradient-to-r from-emerald-50/40 via-white to-emerald-50/20', icon: 'bg-emerald-100 text-emerald-800', text: 'text-emerald-900', labelText: 'text-emerald-800' }
   ];

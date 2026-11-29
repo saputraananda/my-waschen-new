@@ -7,12 +7,14 @@ import HistoryTransaction from './components/HistoryTransaction';
 import RequestDeleteTransaction from './components/RequestDeleteTransaction';
 import RequestRefundTransaction from './components/RequestRefundTransaction';
 import RequestVoidPayment from './components/RequestVoidPayment';
+import EstimasiNota from './components/EstimasiNota';
 import { mapHistoryTxn } from './mapHistoryTxn.js';
 import {
   History as HistoryIcon,
   Trash2,
   RefreshCcw,
-  Banknote
+  Banknote,
+  CalendarClock
 } from 'lucide-react';
 
 export default function History() {
@@ -66,6 +68,17 @@ export default function History() {
 
   const [refundRequestsCount, setRefundRequestsCount] = useState(0);
   const [voidRequests, setVoidRequests] = useState([]);
+  // Badge tombol Estimasi: nota (belum batal) yang estimasi selesainya hari ini
+  const [estimasiToday, setEstimasiToday] = useState(0);
+  useEffect(() => {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+    axios.get('/api/transactions', {
+      params: { lite: 1, outlet_id: activeOutletId || undefined, delete_requested: 'exclude', exclude_cancelled: 1, est_date: today, page: 1, page_size: 1 },
+      timeout: 20000
+    })
+      .then((res) => setEstimasiToday(Number(res.data?.total) || 0))
+      .catch(() => setEstimasiToday(0));
+  }, [activeOutletId]);
 
   /** Data badge tab: pengajuan hapus (juga isi tab Request Delete) + refund yang masih Pending. */
   const fetchDeleteRequests = async (outletId = localStorage.getItem('activeOutletId')) => {
@@ -109,15 +122,35 @@ export default function History() {
       />
 
       <main className="max-w-[1500px] w-full mx-auto p-4 sm:p-6 flex-grow flex flex-col gap-6">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white border border-[#e0e0e0] rounded-3xl p-5 shadow-2xs">
+        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 sm:gap-4 bg-white border border-[#e0e0e0] rounded-3xl p-4 sm:p-5 shadow-2xs">
           <div className="min-w-0 w-full">
             <h1 className="text-[clamp(13px,4.1vw,24px)] font-black text-[#313030] tracking-tight flex items-center gap-2 sm:gap-2.5 min-w-0">
               <HistoryIcon className="h-5 w-5 sm:h-6 sm:w-6 shrink-0 text-[#5f1340]" />
-              <span className="whitespace-nowrap truncate">Riwayat Transaksi, Refund & Delete</span>
+              <span className="whitespace-nowrap truncate">Riwayat Transaksi, Refund & Hapus</span>
             </h1>
           </div>
+          {/* Fitur khusus Estimasi: terpisah dari tab, menonjol di kartu judul */}
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === 'estimasi' ? 'history' : 'estimasi')}
+            aria-pressed={activeTab === 'estimasi'}
+            className={`shrink-0 inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-2xl text-xs font-black shadow-md transition-all cursor-pointer ${
+              activeTab === 'estimasi'
+                ? 'bg-white text-[#5f1340] border-2 border-[#5f1340] shadow-none'
+                : 'bg-gradient-to-r from-[#5f1340] to-[#8a1d5c] text-white hover:brightness-110'
+            }`}
+          >
+            <CalendarClock className="h-4.5 w-4.5 shrink-0" />
+            <span className="whitespace-nowrap">{activeTab === 'estimasi' ? 'Tutup Estimasi' : 'Estimasi Selesai'}</span>
+            {activeTab !== 'estimasi' && estimasiToday > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-300 text-[#5f1340] text-[10px] font-black whitespace-nowrap">
+                {estimasiToday} hari ini
+              </span>
+            )}
+          </button>
         </div>
 
+        {activeTab !== 'estimasi' && (
         <div className="flex border-b border-[#e0e0e0] gap-2 overflow-x-auto">
           <button
             type="button"
@@ -165,7 +198,7 @@ export default function History() {
             }`}
           >
             <Trash2 className="h-4 w-4" />
-            <span>Request Delete</span>
+            <span>Request Hapus</span>
             {deleteRequestsCount > 0 && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white animate-pulse">
                 {deleteRequestsCount}
@@ -192,6 +225,8 @@ export default function History() {
           </button>
         </div>
 
+        )}
+
         {activeTab === 'history' && (
           <HistoryTransaction
             outletId={activeOutletId}
@@ -199,6 +234,9 @@ export default function History() {
             onTotalChange={setHistoryTotal}
             onDeleteRequested={() => fetchDeleteRequests(activeOutletId)}
           />
+        )}
+        {activeTab === 'estimasi' && (
+          <EstimasiNota activeOutletId={activeOutletId} />
         )}
         {activeTab === 'request_refund' && (
           <RequestRefundTransaction outletId={activeOutletId} />

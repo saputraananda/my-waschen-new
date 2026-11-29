@@ -50,21 +50,18 @@ export default function AddPettyCash({
       .catch((err) => console.error('Gagal memuat kategori petty cash:', err));
   }, []);
 
+  // Kas Masuk tanpa pilihan kategori (Modal Kembalian dihapus dari form); kembali ke Kas Keluar
+  // pastikan kategori yang terpilih memang kategori pengeluaran.
   useEffect(() => {
-    if (!categories.length) return;
-    if (logForm.type === 'Masuk') {
-      const masuk = categories.find(c => c.flow_type === 'Masuk');
-      if (masuk && String(logForm.categoryId) !== String(masuk.id)) {
-        setLogForm(prev => ({ ...prev, categoryId: masuk.id }));
-      }
-    } else {
-      const current = categories.find(c => String(c.id) === String(logForm.categoryId));
-      const keluar = categories.find(c => c.flow_type === 'Keluar');
-      if (current?.flow_type === 'Masuk' && keluar) {
-        setLogForm(prev => ({ ...prev, categoryId: keluar.id }));
-      }
+    if (!categories.length || logForm.type === 'Masuk') return;
+    const current = categories.find(c => String(c.id) === String(logForm.categoryId));
+    const keluar = categories.find(c => c.flow_type === 'Keluar');
+    if ((!current || current.flow_type === 'Masuk') && keluar) {
+      setLogForm(prev => ({ ...prev, categoryId: keluar.id }));
     }
   }, [logForm.type, categories]);
+
+  const isKasMasuk = logForm.type === 'Masuk';
 
   useEffect(() => () => {
     if (evidencePreview) URL.revokeObjectURL(evidencePreview);
@@ -91,8 +88,8 @@ export default function AddPettyCash({
 
   const handleSaveCashLog = async (e) => {
     e.preventDefault();
-    if (!logForm.categoryId) {
-      showToast('Kategori Belum Dipilih', 'Pilih kategori pengeluaran / pemasukan.', 'error');
+    if (!isKasMasuk && !logForm.categoryId) {
+      showToast('Kategori Belum Dipilih', 'Pilih kategori pengeluaran.', 'error');
       return;
     }
     if (!logForm.amount || numAmount <= 0) {
@@ -112,7 +109,7 @@ export default function AddPettyCash({
       const shiftId = localStorage.getItem('activeShiftId');
       if (shiftId) fd.append('shiftId', shiftId);
       fd.append('type', logForm.type);
-      fd.append('category', selectedCategory?.label || selectedCategory?.name || '');
+      fd.append('category', isKasMasuk ? 'Kas Masuk' : (selectedCategory?.label || selectedCategory?.name || ''));
       fd.append('amount', String(numAmount));
       fd.append('description', logForm.desc || 'Pengajuan kas outlet');
       fd.append('isPettyCash', logForm.isPettyCash ? '1' : '0');
@@ -233,6 +230,7 @@ export default function AddPettyCash({
             </p>
           </div>
 
+          {!isKasMasuk && (
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-4">
             <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">3. Kategori</span>
             {visibleCategories.length === 0 ? (
@@ -256,9 +254,10 @@ export default function AddPettyCash({
               </div>
             )}
           </div>
+          )}
 
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-4">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">4. Nominal</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">{4 - (isKasMasuk ? 1 : 0)}. Nominal</span>
             <input
               type="text"
               required
@@ -289,7 +288,7 @@ export default function AddPettyCash({
         <div className="flex flex-col gap-5">
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">5. Tanggal Transaksi</span>
+              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">{5 - (isKasMasuk ? 1 : 0)}. Tanggal Transaksi</span>
               {logForm.transactionDate !== todayStr() && (
                 <button
                   type="button"
@@ -316,7 +315,7 @@ export default function AddPettyCash({
           </div>
 
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-4 flex-1">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">6. Keterangan</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">{6 - (isKasMasuk ? 1 : 0)}. Keterangan</span>
             <textarea
               rows={5}
               required
@@ -328,7 +327,7 @@ export default function AddPettyCash({
           </div>
 
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-3">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">7. Bukti Pengajuan</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">{7 - (isKasMasuk ? 1 : 0)}. Bukti Pengajuan</span>
             {evidenceFile ? (
               <div className="flex items-center gap-3 p-3 bg-white border border-[#e0e0e0] rounded-xl">
                 {evidencePreview ? (

@@ -225,6 +225,11 @@ function QcSheet({ target, onClose, onSaved }) {
   const [bags, setBags] = useState([{ qty: '', kg: {}, others: [] }]);
   const [kgMaster, setKgMaster] = useState([]);
   const [photos, setPhotos] = useState([]);
+  // QC Frontliner berbagi galeri dengan Foto Item nota: terisi otomatis, bisa dibuang/ditambah
+  const shareItemPhotos = stage === 'frontliner';
+  const [itemPhotos, setItemPhotos] = useState([]);
+  const [removedItemPhotoIds, setRemovedItemPhotoIds] = useState([]);
+  const [itemPhotosLoading, setItemPhotosLoading] = useState(shareItemPhotos);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -238,6 +243,19 @@ function QcSheet({ target, onClose, onSaved }) {
   useEffect(() => () => {
     photosRef.current.forEach((p) => URL.revokeObjectURL(p.preview));
   }, []);
+
+  useEffect(() => {
+    if (!shareItemPhotos || !item?.id) return undefined;
+    let cancelled = false;
+    setItemPhotosLoading(true);
+    axios.get(`/api/qc/item-photos/${item.id}`, authCfg())
+      .then((res) => { if (!cancelled) setItemPhotos(Array.isArray(res.data?.data) ? res.data.data : []); })
+      .catch(() => { if (!cancelled) setItemPhotos([]); })
+      .finally(() => { if (!cancelled) setItemPhotosLoading(false); });
+    return () => { cancelled = true; };
+  }, [shareItemPhotos, item?.id]);
+
+  const photoCount = itemPhotos.length + photos.length;
 
   // Rinci jenis pakaian opsional (bantu Tim Cuci saat load penuh)
   useEffect(() => {
@@ -269,7 +287,11 @@ function QcSheet({ target, onClose, onSaved }) {
       setError('Catatan temuan wajib diisi.');
       return;
     }
-    if (photos.length === 0) {
+    if (itemPhotosLoading) {
+      setError('Foto Item masih dimuat, tunggu sebentar.');
+      return;
+    }
+    if (photoCount === 0) {
       setError(handover ? 'Serah terima wajib minimal 1 foto.' : 'QC wajib minimal 1 foto.');
       return;
     }
@@ -318,8 +340,18 @@ function QcSheet({ target, onClose, onSaved }) {
         if (kgItems.length) fd.append('kg_items', JSON.stringify(kgItems));
       }
       photos.forEach((p) => fd.append('photos', p.file, p.file.name));
+      if (shareItemPhotos) {
+        fd.append('item_photo_ids', JSON.stringify(itemPhotos.map((p) => p.id)));
+        if (removedItemPhotoIds.length) fd.append('removed_item_photo_ids', JSON.stringify(removedItemPhotoIds));
+      }
       const res = await axios.post('/api/qc/submit', fd, authCfg());
-      onSaved(res.data?.message || 'QC tersimpan');
+      const sync = res.data?.itemPhotos;
+      const syncNote = sync?.error
+        ? ' · Foto Item gagal diperbarui'
+        : sync?.skipped
+          ? ` · ${sync.skipped} foto tidak masuk Foto Item (maks 10 per item)`
+          : '';
+      onSaved(`${res.data?.message || 'QC tersimpan'}${syncNote}`);
     } catch (err) {
       setError(err.response?.data?.message || 'Gagal menyimpan QC');
     } finally {
@@ -484,9 +516,33 @@ function QcSheet({ target, onClose, onSaved }) {
 
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              {handover ? 'Foto bukti diantar (wajib)' : qcStatus === 'temuan' ? 'Foto temuan (wajib)' : 'Foto (wajib)'}{photos.length ? ` · ${photos.length} foto` : ''}
+              {handover ? 'Foto bukti diantar (wajib)' : qcStatus === 'temuan' ? 'Foto temuan (wajib)' : 'Foto (wajib)'}{photoCount ? ` · ${photoCount} foto` : ''}
             </p>
+            {shareItemPhotos && (
+              <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
+                {itemPhotosLoading
+                  ? 'Memuat Foto Item dari nota…'
+                  : 'Foto Item dari nota sudah terisi dan ikut jadi bukti QC. Foto baru otomatis masuk Foto Item; foto yang dihapus di sini ikut terhapus dari Foto Item setelah QC disimpan.'}
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-2">
+              {itemPhotos.map((p) => (
+                <div key={`item-${p.id}`} className="relative aspect-square rounded-xl overflow-hidden border border-[#5f1340]/30">
+                  <img src={p.photo_url} alt="Foto Item" className="w-full h-full object-cover" />
+                  <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-[#5f1340]/85 text-white text-[9px] font-black">Foto Item</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setItemPhotos((prev) => prev.filter((x) => x.id !== p.id));
+                      if (/^\d+$/.test(String(p.id))) setRemovedItemPhotoIds((prev) => [...prev, p.id]);
+                    }}
+                    className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white grid place-items-center"
+                    aria-label="Hapus Foto Item"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
               {photos.map((p, i) => (
                 <div key={i} className="relative aspect-square rounded-xl overflow-hidden border border-[#e0e0e0]">
                   <img src={p.preview} alt="" className="w-full h-full object-cover" />
