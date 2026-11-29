@@ -164,6 +164,23 @@ export default function ItemConfigModal({
     + (!dcLocked && itemSpecs.isDryClean && Number(configuringItem.dcPriceAdd) > 0 ? Number(configuringItem.dcPriceAdd) : 0);
   const minPriceLabel = (minWeight * unitRate).toLocaleString('id-ID');
 
+  // Subtotal live = layanan + parfum (harga × qty tertagih) − Go-Green (flat per item / per potong)
+  const serviceSubtotal = isAddon
+    ? (parseFloat(itemSpecs.qty || 0) * unitRate)
+    : isKiloan
+      ? (Math.max(parseFloat(itemSpecs.weight || 0), minWeight) * unitRate)
+      : isMeterService
+        ? (((parseFloat(itemSpecs.length || 0)) * (parseFloat(itemSpecs.width || 0)) * (parseInt(itemSpecs.qty || 0, 10))) * unitRate)
+        : ((parseInt(itemSpecs.qty || 0, 10)) * unitRate);
+  const qtyTertagih = unitRate > 0 ? Math.round((serviceSubtotal / unitRate) * 10000) / 10000 : 0;
+  const lineCount = isKiloan || isAddon ? 1 : Math.max(1, parseInt(itemSpecs.qty, 10) || 1);
+  const parfumeUnit = !isAddon && parfumePerItem && chosenParfume ? parfumePriceOf(chosenParfume) : 0;
+  const parfumeTotal = Math.round(parfumeUnit * qtyTertagih);
+  const goGreenTotal = !isAddon && itemSpecs.isGoGreen && goGreenRate > 0 ? goGreenRate * lineCount : 0;
+  const itemTotal = serviceSubtotal + parfumeTotal - goGreenTotal;
+  const qtyUnitLabel = isKiloan ? 'Kg' : isMeterService ? 'm²' : 'pcs';
+  const fmtQty = (q) => (Number.isInteger(q) ? String(q) : q.toLocaleString('id-ID', { maximumFractionDigits: 2 }));
+
   // Merge backend materials list with MATERIAL_OPTIONS if provided
   const availableMaterials = Array.from(new Set([
     ...MATERIAL_OPTIONS,
@@ -594,7 +611,7 @@ export default function ItemConfigModal({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
                   {parfumeOptions.map((p) => {
                     const active = Number(itemSpecs.parfumeId) === Number(p.id);
                     const price = parfumePriceOf(p);
@@ -603,15 +620,15 @@ export default function ItemConfigModal({
                         key={p.id}
                         type="button"
                         onClick={() => setItemSpecs((prev) => ({ ...prev, parfumeId: p.id }))}
-                        className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer select-none ${
+                        className={`min-w-0 min-h-[52px] px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer select-none flex flex-col justify-center ${
                           active
                             ? 'bg-pink-600 border-pink-600 text-white shadow-sm'
                             : 'bg-white border-[#e0e0e0] text-slate-700 hover:border-pink-300 hover:bg-pink-50/40'
                         }`}
                       >
-                        <span className="block text-[11px] font-extrabold leading-tight truncate">{p.name}</span>
-                        <span className={`block text-[10px] font-bold ${active ? 'text-pink-100' : price > 0 ? 'text-pink-700' : 'text-emerald-600'}`}>
-                          {price > 0 ? `+Rp ${price.toLocaleString('id-ID')}` : 'Free'}
+                        <span className="block text-[11px] font-extrabold leading-tight break-words line-clamp-2">{p.name}</span>
+                        <span className={`block text-[10px] font-bold whitespace-nowrap ${active ? 'text-pink-100' : price > 0 ? 'text-pink-700' : 'text-emerald-600'}`}>
+                          {price > 0 ? `+Rp ${price.toLocaleString('id-ID')}/${qtyUnitLabel}` : 'Free'}
                         </span>
                       </button>
                     );
@@ -631,9 +648,9 @@ export default function ItemConfigModal({
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 mb-0.5">
-                    <span className="font-extrabold text-xs block">Kemasan Go-Green Waschen?</span>
-                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mb-0.5">
+                    <span className="font-extrabold text-xs leading-tight">Kemasan Go-Green Waschen?</span>
+                    <span className={`shrink-0 whitespace-nowrap text-[9px] font-black px-1.5 py-0.5 rounded-full ${
                       itemSpecs.isGoGreen
                         ? 'bg-white text-emerald-700'
                         : 'bg-slate-100 text-slate-400 border border-slate-200'
@@ -641,8 +658,8 @@ export default function ItemConfigModal({
                       {itemSpecs.isGoGreen ? 'YA ✓' : 'TIDAK'}
                     </span>
                   </div>
-                  <span className={`text-[10px] block truncate ${itemSpecs.isGoGreen ? 'text-emerald-100' : 'text-slate-400'}`}>
-                    Customer bawa kemasan sendiri · potongan Rp {goGreenRate.toLocaleString('id-ID')} per item
+                  <span className={`text-[10px] block leading-snug line-clamp-2 ${itemSpecs.isGoGreen ? 'text-emerald-100' : 'text-slate-400'}`}>
+                    Customer bawa kemasan sendiri · potongan Rp {goGreenRate.toLocaleString('id-ID')}/item
                   </span>
                 </div>
                 <div className={`w-11 h-6 rounded-full relative p-0.5 transition-colors shrink-0 ${
@@ -678,15 +695,7 @@ export default function ItemConfigModal({
               <div className="flex items-baseline justify-between gap-3">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Subtotal Item</span>
                 <span className="whitespace-nowrap text-lg font-black text-[#5f1340] tabular-nums">
-                Rp {(
-                  isAddon
-                    ? (parseFloat(itemSpecs.qty || 0) * unitRate)
-                    : configuringItem.category === 'Kiloan'
-                    ? (Math.max(parseFloat(itemSpecs.weight || 0), minWeight) * unitRate)
-                    : isMeterService
-                      ? (((parseFloat(itemSpecs.length || 0)) * (parseFloat(itemSpecs.width || 0)) * (parseInt(itemSpecs.qty || 0, 10))) * unitRate)
-                      : ((parseInt(itemSpecs.qty || 0, 10)) * unitRate)
-                ).toLocaleString('id-ID')}
+                  Rp {Math.max(0, itemTotal).toLocaleString('id-ID')}
                 </span>
               </div>
               {!isKiloan && !isAddon && parseInt(itemSpecs.qty, 10) > 1 && (
@@ -694,13 +703,17 @@ export default function ItemConfigModal({
                   Dipecah jadi {parseInt(itemSpecs.qty, 10)} item terpisah (QC per item)
                 </span>
               )}
-              {!isAddon && ((parfumePerItem && chosenParfume && parfumePriceOf(chosenParfume) > 0) || (itemSpecs.isGoGreen && goGreenRate > 0)) && (
-                <span className="block text-[10px] font-bold text-slate-500">
+              {(parfumeTotal > 0 || goGreenTotal > 0) && (
+                <span className="block text-[10px] font-bold text-slate-500 leading-snug">
                   {[
-                    parfumePerItem && chosenParfume && parfumePriceOf(chosenParfume) > 0
-                      ? `Parfum +Rp ${parfumePriceOf(chosenParfume).toLocaleString('id-ID')}` : null,
-                    itemSpecs.isGoGreen && goGreenRate > 0 ? `Go-Green -Rp ${goGreenRate.toLocaleString('id-ID')}` : null
-                  ].filter(Boolean).join(' · ')} per item (di luar subtotal layanan)
+                    `Layanan Rp ${serviceSubtotal.toLocaleString('id-ID')}`,
+                    parfumeTotal > 0
+                      ? `Parfum ${fmtQty(qtyTertagih)} ${qtyUnitLabel} × Rp ${parfumeUnit.toLocaleString('id-ID')} = +Rp ${parfumeTotal.toLocaleString('id-ID')}`
+                      : null,
+                    goGreenTotal > 0
+                      ? `Go-Green ${lineCount > 1 ? `${lineCount} × ` : ''}−Rp ${(lineCount > 1 ? goGreenRate : goGreenTotal).toLocaleString('id-ID')}`
+                      : null
+                  ].filter(Boolean).join(' · ')}
                 </span>
               )}
             </div>

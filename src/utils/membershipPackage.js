@@ -6,8 +6,11 @@
  */
 export const isOutletPackage = (pkg) => pkg?.outlet_id != null && pkg?.outlet_id !== '';
 
+/** Paket yang benefitnya hanya promo member (tanpa bonus saldo & benefit standar Gold/Diamond). */
+export const isPromoOnlyPackage = (pkg) => isOutletPackage(pkg) || String(pkg?.tier || '') === 'KOL';
+
 export function packageBonus(pkg) {
-  if (!pkg || isOutletPackage(pkg)) return 0;
+  if (!pkg || isPromoOnlyPackage(pkg)) return 0;
   return String(pkg.tier || '').toLowerCase().includes('diamond') ? 50000 : 25000;
 }
 

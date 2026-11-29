@@ -25,7 +25,7 @@ import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import MemberExclusiveBenefits from '../../../components/MemberExclusiveBenefits.jsx';
 import { formatName } from '../../../utils/FormatName.js';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
-import { packageBonus, isOutletPackage, memberPromosForTier } from '../../../utils/membershipPackage.js';
+import { packageBonus, isOutletPackage, isPromoOnlyPackage, memberPromosForTier } from '../../../utils/membershipPackage.js';
 import { customerPickLabel } from '../../../utils/customerPickLabel.js';
 
 const PAGE_SIZE = 6;
@@ -536,7 +536,7 @@ export default function AddMember({
               <MemberExclusiveBenefits
                 tier={selectedPackage?.tier || 'Gold'}
                 className="mt-3"
-                outletPromos={isOutletPackage(selectedPackage) ? memberPromosForTier(outletPromos, selectedPackage.tier) : null}
+                outletPromos={isPromoOnlyPackage(selectedPackage) ? memberPromosForTier(outletPromos, selectedPackage.tier) : null}
               />
             </>
           )}

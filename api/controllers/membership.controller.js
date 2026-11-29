@@ -199,9 +199,9 @@ export const createMembership = async (req, res) => {
     // Bonus Saldo Deposit:
     // Paket Gold (500K) -> Bonus Rp 25.000 (Total saldo bertambah +525.000)
     // Paket Diamond (1M) -> Bonus Rp 50.000 (Total saldo bertambah +1.050.000)
-    // Paket khusus outlet (mis. Transyogi) tanpa bonus saldo.
+    // Paket khusus outlet (mis. Transyogi) & paket KOL tanpa bonus saldo.
     let bonusAmount = 0;
-    if (requestedPkg.outlet_id != null) {
+    if (requestedPkg.outlet_id != null || String(requestedPkg.tier) === 'KOL') {
       bonusAmount = 0;
     } else if (String(requestedPkg.tier).toLowerCase().includes('diamond') || topUpAmount >= 1000000) {
       bonusAmount = 50000;
@@ -277,8 +277,8 @@ export const createMembership = async (req, res) => {
           : '';
     const depositNotes = `Top Up Paket ${requestedPkg.name} (Bayar Rp ${paidAmount.toLocaleString('id-ID')} → Setoran paket Rp ${topUpAmount.toLocaleString('id-ID')} + Bonus Rp ${bonusAmount.toLocaleString('id-ID')}${excessNote})`;
 
-    // Hierarchy Tier: Diamond > Platinum > Gold
-    const TIER_RANK = { 'Gold': 1, 'Platinum': 2, 'Diamond': 3 };
+    // Hierarchy Tier: Diamond > Platinum > Gold > KOL
+    const TIER_RANK = { 'KOL': 1, 'Gold': 2, 'Platinum': 3, 'Diamond': 4 };
     const currentTier = customer.active_tier || null;
     const currentRank = currentTier ? (TIER_RANK[currentTier] || 1) : 0;
     const requestedRank = TIER_RANK[requestedPkg.tier] || 1;

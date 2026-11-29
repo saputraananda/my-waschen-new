@@ -1,6 +1,7 @@
 /**
  * Phase 20 — komponen harga di luar harga layanan, dihitung ulang di server dari master:
- * - Parfum per item (mst_parfume.price). Layanan outlet dengan is_special_parfume → Rp0.
+ * - Parfum per item: mst_parfume.price × QTY TERTAGIH item (kiloan 4 kg = 4 × harga; satuan 1 pcs = 1 ×).
+ *   Qty tertagih = subtotal layanan ÷ harga satuan (ikut minimal kg). Layanan is_special_parfume → Rp0.
  * - Kemasan Go-Green per item (mst_service_outlet.go_green_discount), flat per baris item.
  * - Promo member otomatis (mst_promo.is_auto): tier member cocok, outlet cocok, bayar
  *   Potong Saldo Member (bila requires_member_balance), hanya layanan di mst_promo_service
@@ -18,6 +19,12 @@ const num = (v) => {
 
 const itemServiceId = (it) => parseInt(it.serviceId || it.serviceDbId || it.id, 10);
 const itemLine = (it) => num(it.subtotal || it.effectiveSubtotal);
+/** Qty tertagih baris item = subtotal ÷ harga satuan (sama dengan src/utils/parfumePricing.js). */
+export const billedQty = (it) => {
+  const unit = num(it.unitPrice ?? it.unit_price);
+  const q = unit > 0 ? itemLine(it) / unit : num(it.qty) || 1;
+  return Math.round(q * 10000) / 10000;
+};
 
 /** Metode bayar memotong saldo member? (sama dengan customerDeposit.applyDepositOnPayment) */
 export async function isMemberBalanceMethod(conn, paymentMethod) {
@@ -31,7 +38,7 @@ export async function isMemberBalanceMethod(conn, paymentMethod) {
   return Number(rows[0]?.requires_member_balance) === 1;
 }
 
-/** Tier membership aktif customer (Gold/Platinum/Diamond) atau null. */
+/** Tier membership aktif customer (KOL/Gold/Platinum/Diamond) atau null. */
 export async function getActiveMemberTier(conn, customerId) {
   if (!customerId) return null;
   const [rows] = await conn.query(
@@ -79,7 +86,7 @@ export async function resolveItemExtras(conn, { outletId, items }) {
     const so = soOf.get(itemServiceId(it));
     const parf = parfOf.get(parseInt(it.parfumeId, 10)) || null;
     const special = Number(so?.is_special_parfume) === 1;
-    const parfumePrice = parf && !special ? num(parf.price) : 0;
+    const parfumePrice = parf && !special ? Math.round(num(parf.price) * billedQty(it)) : 0;
     const ggAvail = num(so?.go_green_discount);
     const goGreenDiscount = it.isGoGreen && ggAvail > 0 ? ggAvail : 0;
     parfumeTotal += parfumePrice;

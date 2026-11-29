@@ -20,7 +20,8 @@ import {
   MapPin,
   Receipt,
   Gem,
-  Crown
+  Crown,
+  Sparkles
 } from 'lucide-react';
 
 const WhatsAppIcon = ({ className = 'h-3.5 w-3.5' }) => (
@@ -56,6 +57,15 @@ const renderMembershipBadge = (tier) => {
       <span className="inline-flex items-center gap-1.5 bg-cyan-50 text-cyan-900 border border-cyan-200 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
         <Gem className="h-3.5 w-3.5 text-cyan-600 shrink-0" />
         <span>Diamond</span>
+      </span>
+    );
+  }
+
+  if (/^kol$/i.test(clean)) {
+    return (
+      <span className="inline-flex items-center gap-1.5 bg-pink-50 text-pink-800 border border-pink-200 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
+        <Sparkles className="h-3.5 w-3.5 text-pink-500 shrink-0" />
+        <span>KOL</span>
       </span>
     );
   }

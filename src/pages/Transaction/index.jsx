@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { parfumeLinePrice } from '../../utils/parfumePricing.js';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useNetworkRestored } from '../../hooks/useNetworkRestored.js';
@@ -64,7 +65,7 @@ const mapPromoFromApi = (p) => ({
   serviceIds: Array.isArray(p.service_ids) ? p.service_ids.map(Number) : []
 });
 
-/** Tier member aktif customer (Gold/Platinum/Diamond) bila masa aktif belum lewat. */
+/** Tier member aktif customer (KOL/Gold/Platinum/Diamond) bila masa aktif belum lewat. */
 const activeMemberTier = (c) => {
   if (!c?.membershipTier) return null;
   if (c.membershipEndDate) {
@@ -650,7 +651,7 @@ export default function TransactionPage() {
           note: itemSpecs.note || '-'
         };
 
-    // Phase 20: parfum per item (harga per baris item; Special Parfum = gratis) & Go-Green
+    // Phase 20: parfum = harga × qty tertagih baris item (Special Parfum = gratis) & Go-Green flat per item
     const goGreenRate = isAddon ? 0 : Number(configuringItem.goGreenDiscount) || 0;
     const itemParfume = parfumePerItem && !isAddon
       ? parfumes.find((p) => Number(p.id) === Number(itemSpecs.parfumeId)) || null
@@ -658,7 +659,9 @@ export default function TransactionPage() {
     const extraFields = {
       parfumeId: itemParfume ? itemParfume.id : null,
       parfumeName: itemParfume ? itemParfume.name : null,
-      parfumePrice: itemParfume && configuringItem.isSpecialParfume !== true ? Number(itemParfume.price) || 0 : 0,
+      parfumePrice: itemParfume && configuringItem.isSpecialParfume !== true
+        ? parfumeLinePrice(itemParfume.price, effectivePrice, unitRate)
+        : 0,
       isGoGreen: goGreenRate > 0 && itemSpecs.isGoGreen === true,
       goGreenDiscount: goGreenRate > 0 && itemSpecs.isGoGreen === true ? goGreenRate : 0
     };
