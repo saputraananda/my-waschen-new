@@ -8,6 +8,7 @@ import { formatName } from '../../../utils/FormatName';
 import { getWorkPercentage, percentageTone, formatWorkPercentage } from '../../../utils/workStatusMeta.js';
 import { todayWibISO, addWibDays, toWibDateKey } from '../../../utils/wib.js';
 import { useNetworkRestored } from '../../../hooks/useNetworkRestored.js';
+import { useRememberedState } from '../../../hooks/usePageMemory.js';
 
 const PAGE_SIZE = 24;
 
@@ -38,15 +39,18 @@ export default function EstimasiNota({ activeOutletId, onBack }) {
   const navigate = useNavigate();
   const today = todayWibISO();
   // filter: 'all' | 'overdue' | 'date'
-  const [filter, setFilter] = useState('all');
-  const [dateKey, setDateKey] = useState(today);
+  // Filter, cari, dan jumlah halaman yang sudah dimuat diingat per entri riwayat:
+  // buka rincian nota lalu kembali → Estimasi tampil seperti semula (scroll dipulihkan ScrollToTop).
+  const [filter, setFilter] = useRememberedState('estimasi.filter', 'all');
+  const [dateKey, setDateKey] = useRememberedState('estimasi.date', today);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRememberedState('estimasi.page', 1);
+  const restorePagesRef = useRef(page);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useRememberedState('estimasi.search', '');
+  const [search, setSearch] = useState(() => searchInput.trim());
   const seq = useRef(0);
 
   // Cari nota: tunggu sebentar setelah mengetik baru tanya server
@@ -57,6 +61,9 @@ export default function EstimasiNota({ activeOutletId, onBack }) {
 
   const load = useCallback(async (nextPage = 1) => {
     const id = ++seq.current;
+    // Pertama kali setelah kembali: ambil sekaligus semua halaman yang tadi sudah dimuat
+    // (ingatan dihapus setelah respons dipakai — effect bisa terpanggil dua kali di mode dev)
+    const restorePages = nextPage === 1 ? Math.min(restorePagesRef.current || 1, Math.floor(200 / PAGE_SIZE)) : 1;
     setLoading(true);
     setError('');
     try {
@@ -70,7 +77,7 @@ export default function EstimasiNota({ activeOutletId, onBack }) {
           est_overdue: filter === 'overdue' ? 1 : undefined,
           search: search || undefined,
           page: nextPage,
-          page_size: PAGE_SIZE
+          page_size: PAGE_SIZE * restorePages
         },
         timeout: 20000
       });
@@ -78,7 +85,8 @@ export default function EstimasiNota({ activeOutletId, onBack }) {
       const list = (res.data?.data || []).map(mapHistoryTxn);
       setRows((prev) => (nextPage === 1 ? list : [...prev, ...list]));
       setTotal(Number(res.data?.total) || 0);
-      setPage(nextPage);
+      setPage(nextPage === 1 ? restorePages : nextPage);
+      restorePagesRef.current = 1;
     } catch (err) {
       if (id === seq.current) setError(err.response?.data?.message || 'Gagal memuat estimasi nota');
     } finally {

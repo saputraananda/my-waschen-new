@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useNetworkRestored } from '../../hooks/useNetworkRestored.js';
+import { useRememberedState } from '../../hooks/usePageMemory.js';
 import HeaderNav from '../../components/HeaderNav';
 import HistoryTransaction from './components/HistoryTransaction';
 import RequestDeleteTransaction from './components/RequestDeleteTransaction';
@@ -25,7 +26,8 @@ export default function History() {
   const [outlets, setOutlets] = useState([]);
 
   // Active Tab State: 'history' | 'request_delete' | 'request_refund' | 'request_void'
-  const [activeTab, setActiveTab] = useState('history');
+  // Diingat per entri riwayat: buka nota dari Estimasi lalu kembali → tetap di Estimasi
+  const [activeTab, setActiveTab] = useRememberedState('riwayat.tab', 'history');
 
 
   useEffect(() => {

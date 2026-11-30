@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { mapHistoryTxn } from '../mapHistoryTxn.js';
 import WhatsAppPhoneLink from '../../../components/WhatsAppPhoneLink.jsx';
 import { useNetworkRestored } from '../../../hooks/useNetworkRestored.js';
+import { useRememberedState } from '../../../hooks/usePageMemory.js';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { formatName, formatEmployeeName } from '../../../utils/FormatName';
@@ -69,7 +70,8 @@ export default function HistoryTransaction({
   const { showAlert } = useAppDialog();
 
   // Search & Filter States
-  const [searchQuery, setSearchQuery] = useState('');
+  // Filter / cari / halaman diingat per entri riwayat → kembali dari rincian nota pulih seperti semula
+  const [searchQuery, setSearchQuery] = useRememberedState('riwayat.search', '');
   const [isLacakModalOpen, setIsLacakModalOpen] = useState(false);
   // Tampilan laptop/komputer: 'card' (bawaan, sama dengan card HP) | 'table'. Diingat per perangkat.
   const [savedViewMode, setViewModeState] = useState(() => {
@@ -82,33 +84,38 @@ export default function HistoryTransaction({
     try { localStorage.setItem('riwayatViewMode', mode); } catch { /* abaikan */ }
   };
   // Default Outstanding (belum bayar); tombol: Outstanding | DP | Lunas | Semua (= enum payment_status)
-  const [paymentFilter, setPaymentFilter] = useState('Outstanding');
-  const [activeFilterTab, setActiveFilterTab] = useState('Semua'); // Kategori antrean nota (NOTA_QUEUE_TABS)
-  const [selectedBranchFilter, setSelectedBranchFilter] = useState(localStorage.getItem('activeOutletName') || 'Semua');
+  const [paymentFilter, setPaymentFilter] = useRememberedState('riwayat.payment', 'Outstanding');
+  const [activeFilterTab, setActiveFilterTab] = useRememberedState('riwayat.queueTab', 'Semua'); // Kategori antrean nota (NOTA_QUEUE_TABS)
+  const [selectedBranchFilter, setSelectedBranchFilter] = useRememberedState('riwayat.branch', () => localStorage.getItem('activeOutletName') || 'Semua');
   // Default semua periode; daftar tetap ringan karena diambil per halaman dari server.
-  const [dateMode, setDateMode] = useState('all'); // 'all' | 'cutoff' | 'range'
-  const [rangeStart, setRangeStart] = useState('');
-  const [rangeEnd, setRangeEnd] = useState('');
-  const [cutoffMonth, setCutoffMonth] = useState(getCutoffMonthKey());
+  const [dateMode, setDateMode] = useRememberedState('riwayat.dateMode', 'all'); // 'all' | 'cutoff' | 'range'
+  const [rangeStart, setRangeStart] = useRememberedState('riwayat.rangeStart', '');
+  const [rangeEnd, setRangeEnd] = useRememberedState('riwayat.rangeEnd', '');
+  const [cutoffMonth, setCutoffMonth] = useRememberedState('riwayat.cutoffMonth', getCutoffMonthKey);
 
   // Ketik cari → tunggu sebentar baru tanya server
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState(() => searchQuery.trim());
   useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 350);
     return () => clearTimeout(id);
   }, [searchQuery]);
 
   // Pagination: ribuan baris sekaligus membuat halaman berat, jadi tabel dibagi per halaman.
-  const [pageSize, setPageSize] = useState(50);
-  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useRememberedState('riwayat.pageSize', 50);
+  const [page, setPage] = useRememberedState('riwayat.page', 1);
+  // Lewati render pertama: halaman / cabang hasil pemulihan jangan langsung di-reset
+  const filtersMounted = useRef(false);
   useEffect(() => {
+    if (!filtersMounted.current) return;
     setPage(1);
   }, [debouncedSearch, paymentFilter, activeFilterTab, selectedBranchFilter, dateMode, rangeStart, rangeEnd, cutoffMonth, pageSize, outletId]);
 
   // Ganti outlet di header → filter cabang ikut outlet baru
   useEffect(() => {
+    if (!filtersMounted.current) return;
     setSelectedBranchFilter(localStorage.getItem('activeOutletName') || 'Semua');
   }, [outletId]);
+  useEffect(() => { filtersMounted.current = true; }, []);
 
   // Data halaman aktif (pencarian, filter, & paginasi dikerjakan server)
   const [transactions, setTransactions] = useState([]);

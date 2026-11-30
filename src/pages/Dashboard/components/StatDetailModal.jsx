@@ -47,7 +47,39 @@ function methodTone(name) {
 
 /* ───────────────────────── kerangka modal ───────────────────────── */
 
-function ModalShell({ open, onClose, title, subtitle, icon: Icon, children }) {
+function ModalShell({ open, onClose, title, subtitle, icon: Icon, children, scrollTop = 0 }) {
+  const scrollRef = useRef(null);
+
+  // Kembali dari rincian nota → pulihkan posisi scroll modal. Data dimuat async, jadi tunggu
+  // sampai isi cukup tinggi (maks ~5 detik); batal bila pengguna sudah menggulir sendiri.
+  useEffect(() => {
+    const target = Number(scrollTop) || 0;
+    if (!open || target <= 0) return undefined;
+    let cancelled = false;
+    let tries = 0;
+    const el = () => scrollRef.current;
+    const stop = () => { cancelled = true; };
+    const tick = () => {
+      const box = el();
+      if (cancelled || !box) return;
+      const max = box.scrollHeight - box.clientHeight;
+      box.scrollTop = Math.min(target, Math.max(0, max));
+      tries += 1;
+      if (max >= target || tries > 50) return;
+      setTimeout(tick, 100);
+    };
+    const t = setTimeout(tick, 50);
+    const box = el();
+    box?.addEventListener('wheel', stop, { passive: true });
+    box?.addEventListener('touchstart', stop, { passive: true });
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      box?.removeEventListener('wheel', stop);
+      box?.removeEventListener('touchstart', stop);
+    };
+  }, [open, scrollTop]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -99,7 +131,11 @@ function ModalShell({ open, onClose, title, subtitle, icon: Icon, children }) {
             </button>
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-7 py-4 sm:py-5 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <div
+          ref={scrollRef}
+          data-stat-modal-scroll
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-7 py-4 sm:py-5 pb-[max(20px,env(safe-area-inset-bottom))]"
+        >
           <div className="flex flex-col gap-3.5">{children}</div>
         </div>
       </div>
@@ -282,9 +318,11 @@ export function useOpenNotaFromModal(modal) {
   const navigate = useNavigate();
   const location = useLocation();
   return (orderNo, snapshot = {}) => {
+    // Posisi scroll modal ikut disimpan supaya saat kembali tidak mulai dari atas lagi
+    const scrollTop = document.querySelector('[data-stat-modal-scroll]')?.scrollTop || 0;
     navigate(`${location.pathname}${location.search}`, {
       replace: true,
-      state: { ...(location.state || {}), dashReopen: { modal, ...snapshot } }
+      state: { ...(location.state || {}), dashReopen: { modal, ...snapshot, scrollTop } }
     });
     navigate(`/riwayat/${orderNo}`, { state: { from: location.pathname, backWithHistory: true } });
   };
@@ -536,7 +574,7 @@ export function RevenueDetailModal({ open, onClose, outletId, initial = null }) 
   const data = usePayments({ open, outletId, start: range.start, end: range.end });
 
   return (
-    <ModalShell open={open} onClose={onClose} icon={Wallet} title="Revenue Periode" subtitle={`Uang masuk · ${range.label}`}>
+    <ModalShell open={open} onClose={onClose} icon={Wallet} title="Revenue Periode" subtitle={`Uang masuk · ${range.label}`} scrollTop={initial?.scrollTop}>
       <PaymentsPanel
         data={data}
         restore={initial?.panel}
@@ -586,6 +624,7 @@ export function TodayPaymentsModal({ open, onClose, outletId, dateKey, initial =
       open={open}
       onClose={onClose}
       icon={Banknote}
+      scrollTop={initial?.scrollTop}
       title={isToday ? 'Pembayaran Hari Ini' : 'Pembayaran Harian'}
       subtitle={`${formatDateKeyId(day)} · termasuk pelunasan nota hari sebelumnya`}
     >
@@ -701,7 +740,7 @@ export function PiutangDetailModal({ open, onClose, outletId, initial = null }) 
   const pickedUnpaid = rows.filter((r) => r.picked_up).length;
 
   return (
-    <ModalShell open={open} onClose={onClose} icon={Receipt} title="Piutang" subtitle={`Nota belum lunas · ${range.label}`}>
+    <ModalShell open={open} onClose={onClose} icon={Receipt} scrollTop={initial?.scrollTop} title="Piutang" subtitle={`Nota belum lunas · ${range.label}`}>
       <PeriodBar label="Tanggal nota">
         <DateModeFilter
           allowAll

@@ -117,7 +117,14 @@ export default function HeaderNav({
     if (typeof onBack === 'function' && onBack() === true) return;
     // Dibuka dari modal (mis. rincian kartu Dashboard): mundur lewat history agar modal & filternya
     // kembali seperti semula, bukan membuka halaman asal sebagai halaman baru.
-    if (location.state?.backWithHistory && location.key && location.key !== 'default') {
+    // Dibuka dari halaman lain di aplikasi (state.from, mis. Riwayat / Estimasi → rincian nota):
+    // juga mundur lewat history supaya filter & posisi scroll halaman asal pulih (bukan halaman baru).
+    const cameFrom = location.state?.from;
+    if (
+      (location.state?.backWithHistory || (typeof cameFrom === 'string' && cameFrom.startsWith('/') && cameFrom !== location.pathname))
+      && location.key && location.key !== 'default'
+      && (window.history.state?.idx ?? 1) > 0
+    ) {
       navigate(-1);
       return;
     }
