@@ -198,7 +198,9 @@ export default function AddPettyCash({
           </div>
 
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-4">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">2. Sumber Dana</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">
+              2. {logForm.type === 'Masuk' ? 'Asal Dana' : 'Sumber Dana'}
+            </span>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -224,9 +226,13 @@ export default function AddPettyCash({
               </button>
             </div>
             <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-              {logForm.isPettyCash
-                ? 'Jika disetujui, nominal ini mengubah saldo kas laci.'
-                : 'Tidak memakai uang petty cash. Tetap butuh approval admin, saldo kas laci tidak berubah.'}
+              {logForm.type === 'Masuk'
+                ? (logForm.isPettyCash
+                  ? 'Uang masuk dari petty cash. Jika disetujui, saldo kas laci bertambah.'
+                  : 'Uang masuk dari Central Cash (Tim Management). Jika disetujui, saldo kas laci bertambah.')
+                : (logForm.isPettyCash
+                  ? 'Pakai uang kas laci. Jika disetujui, saldo kas laci berkurang.'
+                  : 'Pakai uang Central Cash, bukan kas laci. Tetap butuh approval admin, saldo kas laci tidak berubah.')}
             </p>
           </div>
 

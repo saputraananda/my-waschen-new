@@ -47,8 +47,15 @@ function parseTransactionDate(value) {
   return { date: raw === today ? null : raw };
 }
 
+/**
+ * Sumber Dana (keputusan user 2026-11-30):
+ * - Kas Masuk  = "uang dari mana?" (Petty Cash / Central Cash dari Tim Management) → SELALU menambah kas laci.
+ * - Kas Keluar = "pakai uang siapa?" → hanya Petty Cash yang mengurangi kas laci; Central Cash tidak.
+ */
+export const PETTY_BALANCE_ROW_SQL = "(type = 'Masuk' OR COALESCE(is_petty_cash, 1) = 1)";
+
 function usesPettyCashBalance(row) {
-  return parseIsPettyCash(row?.is_petty_cash, 1) === 1;
+  return row?.type === 'Masuk' || parseIsPettyCash(row?.is_petty_cash, 1) === 1;
 }
 
 /**
@@ -99,7 +106,7 @@ async function getDrawerSummary(outletId, connection = myWaschenPool) {
        COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
        COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out
      FROM tr_petty_cash
-     WHERE outlet_id = ? AND COALESCE(is_petty_cash, 1) = 1
+     WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL}
        AND ${shiftId ? 'shift_id = ?' : 'shift_id IS NULL'}`,
     [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid, ...(shiftId ? [shiftId] : [])]
   );

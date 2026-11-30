@@ -363,7 +363,8 @@ export default function Dashboard() {
 
   // Calculate Key Summary Metrics (petty cash; ringkasan di StatCard)
   // Cash log sum calculations
-  const balanceLogs = cashLogs.filter((c) => c.isPettyCash !== false);
+  // Kas Masuk selalu menambah kas laci; Kas Keluar Central Cash tidak mengurangi
+  const balanceLogs = cashLogs.filter((c) => c.type === 'Masuk' || c.isPettyCash !== false);
   const totalCashIn = balanceLogs.filter(c => c.type === 'Masuk').reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
   const totalCashOut = balanceLogs.filter(c => c.type === 'Keluar').reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
   const netCashInDrawer = pettyDrawer ? pettyDrawer.balance : initialPettyCashFloat + totalCashIn - totalCashOut;
