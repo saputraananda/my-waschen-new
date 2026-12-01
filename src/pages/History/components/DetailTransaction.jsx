@@ -741,6 +741,15 @@ export default function DetailTransaction() {
     }
     return list;
   })();
+  // Sama dengan kunci di backend (getProofLock): nota sudah dibayar + semua pembayaran sudah berbukti
+  // → bukti tidak bisa ditambah / ditimpa.
+  const proofLocked = (() => {
+    const active = payHistory.filter((l) => l.log_type !== 'Dibatalkan');
+    const notaProof = order?.paymentProofUrl || null;
+    if (!active.length) return !!notaProof && ['Lunas', 'DP'].includes(order?.paymentStatus);
+    if (active.every((l) => l.payment_proof_url)) return true;
+    return !!notaProof && !active.some((l) => l.payment_proof_url === notaProof);
+  })();
   const remaining = Math.max(0, (order?.grandTotal || 0) - (order?.paidAmount || 0));
   const pricing = getNotaPricing({ ...order, items });
 
@@ -1116,6 +1125,10 @@ export default function DetailTransaction() {
                 )}
                 {viewOnly ? (
                   proofGallery.length === 0 && <span className="text-xs text-slate-400">Belum ada bukti pembayaran</span>
+                ) : proofLocked ? (
+                  <div className="px-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800 leading-snug">
+                    Bukti pembayaran sudah lengkap dan terkunci, tidak bisa ditimpa. Bila buktinya salah, hapus dulu bukti tersebut.
+                  </div>
                 ) : (
                   <PaymentProofFields
                     orderNo={order.id}

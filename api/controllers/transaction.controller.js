@@ -3,7 +3,7 @@ import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { applyTransactionSpendingUpdate } from '../utils/spendingTier.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
-import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl, attachProofToPaymentLog, replaceProofFile } from '../utils/paymentLog.js';
+import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl, attachProofToPaymentLog, getProofLock, replaceProofFile } from '../utils/paymentLog.js';
 import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
 import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLifecycleStatus, workStatusTabSql } from '../utils/workStatus.js';
 import { consumeServiceBom } from '../utils/inventoryStock.js';
@@ -2561,14 +2561,37 @@ export const uploadPaymentProof = async (req, res) => {
     }
 
     const order = orderRows[0];
+    const beforePayment = req.query?.stage === 'before_payment';
+
+    // stage=before_payment = bukti untuk pembayaran berikutnya: hanya simpan file, PATCH pembayaran yang
+    // mencatatnya di nota & log baru. Nota yang sudah lunas tidak menerima bukti pembayaran baru.
+    if (beforePayment) {
+      if (order.payment_status === 'Lunas') {
+        await safeUnlinkAbsPath(req.file.path);
+        return res.status(409).json({ success: false, message: 'Nota sudah lunas, bukti pembayaran tidak bisa ditambah / ditimpa' });
+      }
+      return res.status(200).json({
+        success: true,
+        message: 'Bukti pembayaran tersimpan',
+        data: { paymentProofUrl: proofUrl }
+      });
+    }
+
+    // Nota yang sudah dibayar dan sudah punya bukti: bukti TIDAK BOLEH ditimpa oleh apa pun
+    const lockMessage = await getProofLock(myWaschenPool, order);
+    if (lockMessage) {
+      await safeUnlinkAbsPath(req.file.path);
+      return res.status(409).json({ success: false, message: lockMessage, code: 'PROOF_LOCKED' });
+    }
+
     await myWaschenPool.query(
       'UPDATE tr_transaction SET payment_proof_url = ?, updated_at = NOW() WHERE id = ?',
       [proofUrl, order.id]
     );
 
-    // Bukti per pembayaran: unggahan sesudah bayar (TTD tunai / bukti nota baru) dipasang ke log pembayarannya.
-    // stage=before_payment = bukti untuk pembayaran berikutnya (disimpan oleh PATCH pembayaran).
-    if (req.query?.stage !== 'before_payment') {
+    // Bukti per pembayaran: unggahan sesudah bayar (TTD tunai / bukti nota baru / menyusul) mengisi
+    // pembayaran yang belum punya bukti.
+    {
       await attachProofToPaymentLog(myWaschenPool, {
         transactionId: order.id,
         paymentStatus: order.payment_status,
@@ -2576,8 +2599,6 @@ export const uploadPaymentProof = async (req, res) => {
         newUrl: proofUrl
       });
     }
-    // File lama tetap disimpan bila masih jadi bukti pembayaran sebelumnya (mis. bukti DP)
-    await replaceProofFile(myWaschenPool, order.payment_proof_url, proofUrl);
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
 

@@ -57,17 +57,43 @@ export async function isProofUsedByLog(db, url) {
   return rows.length > 0;
 }
 
-/** Ganti bukti di nota: hapus file lama hanya bila tidak dipakai log pembayaran mana pun. */
-export async function replaceProofFile(db, oldUrl, newUrl) {
-  if (!oldUrl || !newUrl || String(oldUrl) === String(newUrl)) return false;
-  if (await isProofUsedByLog(db, oldUrl)) return false;
-  const { replaceUploadUrl } = await import('../middleware/upload.js');
-  return replaceUploadUrl(oldUrl, newUrl);
+/**
+ * Dulu: hapus file bukti lama saat diganti. Sekarang file bukti TIDAK PERNAH dihapus otomatis
+ * (bukti pembayaran tidak boleh hilang/tertimpa); hanya tombol hapus bukti yang menghapus file.
+ */
+export async function replaceProofFile() {
+  return false;
+}
+
+export const PROOF_LOCKED_MESSAGE = 'Bukti pembayaran nota ini sudah ada dan tidak bisa ditimpa. Bila buktinya salah, hapus dulu bukti tersebut.';
+
+/**
+ * Kunci bukti: nota yang sudah dibayar dan sudah punya bukti tidak boleh menerima unggahan bukti baru.
+ * Unggahan hanya boleh mengisi pembayaran yang BELUM punya bukti (bukti menyusul / TTD tunai / nota baru).
+ * Mengembalikan pesan penolakan, atau null bila boleh.
+ */
+export async function getProofLock(db, order) {
+  const has = (u) => !!(u && String(u).trim());
+  const [logs] = await db.query(
+    `SELECT payment_proof_url FROM tr_payment_log
+     WHERE transaction_id = ? AND log_type IN ('DP', 'Lunas', 'Pelunasan') AND amount > 0`,
+    [order.id]
+  );
+  if (!logs.length) {
+    // Nota lama tanpa log pembayaran: terkunci bila sudah dibayar dan punya bukti
+    return has(order.payment_proof_url) && ['Lunas', 'DP'].includes(order.payment_status) ? PROOF_LOCKED_MESSAGE : null;
+  }
+  if (logs.every((l) => has(l.payment_proof_url))) return PROOF_LOCKED_MESSAGE;
+  // Bukti lama tersimpan di nota (belum terpasang ke log) juga dilindungi
+  if (has(order.payment_proof_url) && !logs.some((l) => l.payment_proof_url === order.payment_proof_url)) {
+    return PROOF_LOCKED_MESSAGE;
+  }
+  return null;
 }
 
 /**
  * Bukti yang diunggah SESUDAH pembayaran tercatat (TTD tunai, bukti nota baru) → pasang ke pembayaran
- * aktif terakhir bila belum punya bukti. Nota Lunas yang buktinya diganti → log ikut diganti.
+ * aktif terakhir bila belum punya bukti. Bukti yang sudah ada tidak pernah ditimpa.
  * Unggahan sebelum PATCH pembayaran berikutnya (nota DP/Outstanding) tidak menyentuh log lama;
  * PATCH pembayaran sendiri yang menyimpan bukti di log barunya.
  */
@@ -85,16 +111,6 @@ export async function attachProofToPaymentLog(db, { transactionId, paymentStatus
     await db.query('UPDATE tr_payment_log SET payment_proof_url = ? WHERE id = ?', [newUrl, missing[0].id]);
     return;
   }
-  const [rows] = await db.query(
-    `SELECT id, payment_proof_url FROM tr_payment_log
-     WHERE transaction_id = ? AND log_type IN ('DP', 'Lunas', 'Pelunasan') AND amount > 0
-     ORDER BY id DESC LIMIT 1`,
-    [transactionId]
-  );
-  const log = rows[0];
-  if (!log) return;
-  const replaceSame = paymentStatus === 'Lunas' && oldUrl && log.payment_proof_url === oldUrl;
-  if (!log.payment_proof_url || replaceSame) {
-    await db.query('UPDATE tr_payment_log SET payment_proof_url = ? WHERE id = ?', [newUrl, log.id]);
-  }
+  // Semua pembayaran sudah punya bukti → unggahan ini bukti TAMBAHAN (hanya di nota).
+  // Bukti pembayaran yang sudah ada TIDAK pernah ditimpa; untuk mengganti, hapus dulu buktinya.
 }
