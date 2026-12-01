@@ -83,6 +83,10 @@ export default function DetailTransaction() {
   const [expandedItemId, setExpandedItemId] = useState(null);
   const [workStatusOptions, setWorkStatusOptions] = useState(DEFAULT_WORK_STATUSES);
   const [updatingItemId, setUpdatingItemId] = useState(null);
+  // "Selesaikan Nota Ini": pilih item (default semua tercentang) → Selesai sekaligus
+  const [completeOpen, setCompleteOpen] = useState(false);
+  const [completeSel, setCompleteSel] = useState([]);
+  const [completing, setCompleting] = useState(false);
 
   const [printReceipt, setPrintReceipt] = useState(null);
 
@@ -181,6 +185,8 @@ export default function DetailTransaction() {
     unitPrice: parseFloat(it.unit_price) || 0,
     subtotal: parseFloat(it.subtotal) || 0,
     status: it.item_work_status || 'Antrean',
+    // 0 = biaya tambahan (tanpa status pengerjaan)
+    isProduction: Number(it.is_production ?? 1) !== 0,
     brand: it.brand || '-',
     color: it.color || '-',
     material: it.material || '-',
@@ -313,6 +319,36 @@ export default function DetailTransaction() {
       showToast('Gagal Update', err.response?.data?.message || 'Koneksi server gagal', 'error');
     } finally {
       setUpdatingItemId(null);
+    }
+  };
+
+  const pendingItems = items.filter((it) => it.isProduction && !['Selesai', 'Dibatalkan'].includes(it.status));
+  const openCompleteModal = () => {
+    setCompleteSel(pendingItems.map((it) => it.id));
+    setCompleteOpen(true);
+  };
+  const toggleCompleteItem = (itemId) => setCompleteSel((prev) => (
+    prev.includes(itemId) ? prev.filter((x) => x !== itemId) : [...prev, itemId]
+  ));
+  const submitCompleteItems = async () => {
+    if (!order?.dbId || !completeSel.length || completing) return;
+    setCompleting(true);
+    try {
+      const res = await axios.patch(`/api/transactions/${order.dbId}/complete-items`, {
+        itemIds: completeSel,
+        employeeId: parseInt(localStorage.getItem('employeeId'), 10) || undefined
+      }, { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
+      if (!res.data?.success) {
+        showToast('Gagal', res.data?.message || 'Gagal menyelesaikan item', 'error');
+        return;
+      }
+      setCompleteOpen(false);
+      showToast(res.data.data?.allDone ? 'Nota Selesai' : 'Item Diselesaikan', res.data.message);
+      fetchDetail();
+    } catch (err) {
+      showToast('Gagal', err.response?.data?.message || 'Koneksi server gagal', 'error');
+    } finally {
+      setCompleting(false);
     }
   };
 
@@ -799,6 +835,19 @@ export default function DetailTransaction() {
                         </span>
                       </span>
                       <span className="text-left leading-tight">Pelunasan Gabungan</span>
+                    </button>
+                  )}
+                  {!viewOnly && pendingItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={openCompleteModal}
+                      className={`${ACTION_BTN} border border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-emerald-600 hover:bg-emerald-600 hover:text-white focus-visible:ring-emerald-400`}
+                      title="Tandai item nota ini Selesai sekaligus"
+                    >
+                      <span className={`${ACTION_ICON} bg-emerald-100 text-emerald-700 group-hover:bg-white/15 group-hover:text-white`}>
+                        <CheckCircle2 className="h-4 w-4" />
+                      </span>
+                      <span className="text-left leading-tight">Selesaikan Nota Ini</span>
                     </button>
                   )}
                   <button
@@ -1348,13 +1397,13 @@ export default function DetailTransaction() {
 
       {/* Payment modal */}
       {paymentModalOpen && order && (
-        <div className="fixed inset-0 z-50 bg-[#313030]/75 backdrop-blur-xs flex justify-center items-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-[#e0e0e0] w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-4rem)] sm:max-h-[85vh] my-auto">
+        <div className="fixed inset-0 z-50 bg-[#313030]/75 backdrop-blur-xs flex justify-center items-end sm:items-center p-0 sm:p-6 overflow-y-auto">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#e0e0e0] w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] sm:my-auto">
             <div className="p-4 sm:p-5 border-b border-[#e0e0e0] flex justify-between items-center bg-[#5f1340]/5 shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <CreditCard className="h-5 w-5 text-[#5f1340]" />
                 <div>
-                  <h3 className="text-sm font-black text-[#313030]">Update Pembayaran — {order.id}</h3>
+                  <h3 className="text-sm font-black text-[#313030] leading-tight">Update Pembayaran<span className="hidden sm:inline"> — </span><span className="block sm:inline font-mono text-[12px] sm:text-sm text-[#5f1340] sm:text-[#313030] break-all">{order.id}</span></h3>
                   <span className="text-[10px] text-slate-400">{formatName(order.customerName)}</span>
                 </div>
               </div>
@@ -1363,27 +1412,27 @@ export default function DetailTransaction() {
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
               {isLoadingPayment ? (
                 <div className="py-8 text-center text-slate-400 font-bold">Memuat riwayat pembayaran...</div>
               ) : (
                 <>
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="p-3 bg-slate-50 border border-[#e0e0e0] rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-slate-400 block uppercase">Total</span>
-                      <span className="font-black text-[#5f1340] text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-slate-50 border border-[#e0e0e0] rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 block uppercase leading-tight">Tagihan</span>
+                      <span className="font-black text-[#5f1340] text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.grandTotal || order.grandTotal || 0).toLocaleString('id-ID')}
                       </span>
                     </div>
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-emerald-600 block uppercase">Sudah Bayar</span>
-                      <span className="font-black text-emerald-800 text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-emerald-600 block uppercase leading-tight">Sudah Bayar</span>
+                      <span className="font-black text-emerald-800 text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.paidAmount ?? order.paidAmount ?? 0).toLocaleString('id-ID')}
                       </span>
                     </div>
-                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-rose-600 block uppercase">Sisa</span>
-                      <span className="font-black text-rose-800 text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-rose-50 border border-rose-200 rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-rose-600 block uppercase leading-tight">Sisa</span>
+                      <span className="font-black text-rose-800 text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.remaining ?? remaining).toLocaleString('id-ID')}
                       </span>
                     </div>
@@ -1517,7 +1566,7 @@ export default function DetailTransaction() {
             </div>
 
             {(paymentStatus !== 'Lunas' || cashProof) && !isLoadingPayment && (
-              <div className="p-4 border-t border-[#e0e0e0] bg-[#f8f8f8] flex gap-2 shrink-0">
+              <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#e0e0e0] bg-[#f8f8f8] flex gap-2 shrink-0">
                 <button type="button" onClick={closePaymentModal} className="px-4 py-2.5 bg-white border border-[#e0e0e0] text-slate-700 font-bold rounded-xl text-xs cursor-pointer">Batal</button>
                 <button type="button" disabled={isSubmittingPayment || (cashProof && !proofFile)} onClick={cashProof ? saveCashProof : requestSubmitPaymentUpdate} className="flex-1 py-2.5 bg-[#5f1340] hover:bg-[#4d0f33] disabled:opacity-50 text-white font-black rounded-xl text-xs cursor-pointer flex items-center justify-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4" />
@@ -1568,6 +1617,90 @@ export default function DetailTransaction() {
         customerName={mergeReceipt?.customerName || mergeReceipt?.customer_name || order?.customerName}
         customerPhone={mergeReceipt?.customerPhone || mergeReceipt?.customer_phone || order?.customerPhone}
       />
+
+      {completeOpen && order && (
+        <div className="fixed inset-0 z-[300] bg-black/60 flex overflow-y-auto p-4" onClick={() => !completing && setCompleteOpen(false)}>
+          <div className="m-auto w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="px-5 py-4 border-b border-[#e0e0e0] flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-[#313030]">Selesaikan Nota Ini</h3>
+                <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                  {order.id} · item yang dicentang menjadi <b className="text-emerald-700">Selesai</b>
+                </p>
+              </div>
+              <button type="button" onClick={() => setCompleteOpen(false)} disabled={completing} aria-label="Tutup"
+                className="h-8 w-8 rounded-xl border border-[#e0e0e0] grid place-items-center text-slate-500 shrink-0 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3">
+              {paymentStatus !== 'Lunas' && remaining > 0 && (
+                <div className="px-3 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-[11px] font-bold text-amber-800 leading-snug">
+                  Nota belum lunas · sisa Rp {remaining.toLocaleString('id-ID')}. Pastikan pembayaran sebelum cucian diserahkan.
+                </div>
+              )}
+
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  {completeSel.length} dari {pendingItems.length} item dipilih
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCompleteSel(completeSel.length === pendingItems.length ? [] : pendingItems.map((it) => it.id))}
+                  className="text-[11px] font-black text-[#5f1340] cursor-pointer"
+                >
+                  {completeSel.length === pendingItems.length ? 'Kosongkan' : 'Pilih semua'}
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[50vh] overflow-y-auto">
+                {pendingItems.map((it) => {
+                  const on = completeSel.includes(it.id);
+                  return (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => toggleCompleteItem(it.id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl border text-left transition-colors cursor-pointer ${
+                        on ? 'border-emerald-300 bg-emerald-50/70' : 'border-[#e0e0e0] bg-white'
+                      }`}
+                    >
+                      <span className={`h-5 w-5 rounded-md border-2 grid place-items-center shrink-0 ${
+                        on ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 bg-white'
+                      }`}>
+                        {on && <CheckCircle2 className="h-3.5 w-3.5" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-black text-[#313030] truncate">{it.serviceName}</span>
+                        <span className="block text-[11px] text-slate-500 font-medium">{it.qtyDisplay} · sekarang: {it.status}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {items.filter((it) => it.isProduction && it.status === 'Selesai').map((it) => (
+                  <div key={it.id} className="flex items-center gap-3 px-3 py-2 rounded-2xl border border-dashed border-[#e0e0e0] text-slate-400">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                    <span className="text-[12px] font-bold truncate">{it.serviceName} · sudah Selesai</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-[#e0e0e0] grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setCompleteOpen(false)} disabled={completing}
+                className="py-2.5 rounded-xl border border-[#e0e0e0] text-xs font-black text-slate-600 cursor-pointer disabled:opacity-50">
+                Batal
+              </button>
+              <button type="button" onClick={submitCompleteItems} disabled={completing || !completeSel.length}
+                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5">
+                {completing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                {completeSel.length === pendingItems.length ? 'Selesaikan Semua' : `Selesaikan ${completeSel.length} Item`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {proofView?.url && (
         <div className="fixed inset-0 z-[300] bg-black/75 flex items-center justify-center p-4" onClick={() => setProofView(null)}>

@@ -1428,13 +1428,13 @@ export default function HistoryTransaction({
 
       {/* MODAL: UPDATE PEMBAYARAN / PELUNASAN */}
       {paymentModalOrder && (
-        <div className="fixed inset-0 z-50 bg-[#313030]/75 backdrop-blur-xs flex justify-center items-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-[#e0e0e0] w-full max-w-lg shadow-2xl overflow-hidden animate-fade-in flex flex-col max-h-[calc(100vh-4rem)] sm:max-h-[85vh] my-auto">
+        <div className="fixed inset-0 z-50 bg-[#313030]/75 backdrop-blur-xs flex justify-center items-end sm:items-center p-0 sm:p-6 overflow-y-auto">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#e0e0e0] w-full max-w-lg shadow-2xl overflow-hidden animate-fade-in flex flex-col max-h-[92vh] sm:max-h-[85vh] sm:my-auto">
             <div className="p-4 sm:p-5 border-b border-[#e0e0e0] flex justify-between items-center bg-[#5f1340]/5 shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <CreditCard className="h-5 w-5 text-[#5f1340]" />
                 <div>
-                  <h3 className="text-sm font-black text-[#313030]">Update Pembayaran — {paymentModalOrder.id}</h3>
+                  <h3 className="text-sm font-black text-[#313030] leading-tight">Update Pembayaran<span className="hidden sm:inline"> — </span><span className="block sm:inline font-mono text-[12px] sm:text-sm text-[#5f1340] sm:text-[#313030] break-all">{paymentModalOrder.id}</span></h3>
                   <span className="text-[10px] text-slate-400">{formatName(paymentModalOrder.customerName)}</span>
                 </div>
               </div>
@@ -1447,27 +1447,27 @@ export default function HistoryTransaction({
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
               {isLoadingPayment ? (
                 <div className="py-8 text-center text-slate-400 font-bold">Memuat riwayat pembayaran...</div>
               ) : (
                 <>
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="p-3 bg-slate-50 border border-[#e0e0e0] rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-slate-400 block uppercase">Total Tagihan</span>
-                      <span className="font-black text-[#5f1340] text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-slate-50 border border-[#e0e0e0] rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 block uppercase leading-tight">Tagihan</span>
+                      <span className="font-black text-[#5f1340] text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.grandTotal || paymentModalOrder.grandTotal || 0).toLocaleString('id-ID')}
                       </span>
                     </div>
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-emerald-600 block uppercase">Sudah Bayar</span>
-                      <span className="font-black text-emerald-800 text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-emerald-600 block uppercase leading-tight">Sudah Bayar</span>
+                      <span className="font-black text-emerald-800 text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.paidAmount ?? paymentModalOrder.paidAmount ?? 0).toLocaleString('id-ID')}
                       </span>
                     </div>
-                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-center">
-                      <span className="text-[10px] font-bold text-rose-600 block uppercase">Sisa</span>
-                      <span className="font-black text-rose-800 text-sm">
+                    <div className="px-1.5 py-2.5 sm:p-3 bg-rose-50 border border-rose-200 rounded-xl text-center">
+                      <span className="text-[9px] sm:text-[10px] font-bold text-rose-600 block uppercase leading-tight">Sisa</span>
+                      <span className="font-black text-rose-800 text-[13px] sm:text-sm block whitespace-nowrap mt-0.5">
                         Rp {(paymentDetail?.remaining ?? Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))).toLocaleString('id-ID')}
                       </span>
                     </div>
@@ -1504,13 +1504,13 @@ export default function HistoryTransaction({
                       </span>
                       <div className="space-y-1.5 max-h-32 overflow-y-auto">
                         {paymentDetail.logs.map((log) => (
-                          <div key={log.id} className="p-2.5 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl flex justify-between items-center">
-                            <div>
+                          <div key={log.id} className="p-2.5 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl flex justify-between items-start gap-2">
+                            <div className="min-w-0">
                               <span className="font-black text-[#313030] block">{log.log_type}</span>
                               <span className="text-[10px] text-slate-500">{log.payment_method} • {new Date(log.created_at).toLocaleString('id-ID')}</span>
                               {log.notes && <span className="text-[10px] text-slate-400 block">{log.notes}</span>}
                             </div>
-                            <span className="font-black text-[#5f1340]">Rp {parseFloat(log.amount || 0).toLocaleString('id-ID')}</span>
+                            <span className="font-black text-[#5f1340] shrink-0 whitespace-nowrap">Rp {parseFloat(log.amount || 0).toLocaleString('id-ID')}</span>
                           </div>
                         ))}
                       </div>
@@ -1587,7 +1587,7 @@ export default function HistoryTransaction({
             </div>
 
             {normalizePaymentStatus(paymentModalOrder.paymentStatus) !== 'Lunas' && !isLoadingPayment && (
-              <div className="p-4 border-t border-[#e0e0e0] bg-[#f8f8f8] flex gap-2 shrink-0">
+              <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#e0e0e0] bg-[#f8f8f8] flex gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={closePaymentModal}

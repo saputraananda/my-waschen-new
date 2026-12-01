@@ -1439,6 +1439,103 @@ export const updateItemWorkStatus = async (req, res) => {
 };
 
 /**
+ * PATCH /api/transactions/:id/complete-items
+ * "Selesaikan Nota Ini": beberapa item sekaligus → Selesai (satu transaksi DB).
+ * Body: { itemIds: number[] } — hanya item produksi yang belum Selesai / Dibatalkan.
+ * Aturan sama dengan ubah status per item: persentase nota dihitung ulang, semua item aktif Selesai
+ * → picked_up_at diisi, tercatat di tr_transaction_status_log.
+ */
+export const completeTransactionItems = async (req, res) => {
+  const connection = await myWaschenPool.getConnection();
+  try {
+    const { id } = req.params;
+    const ids = [...new Set((Array.isArray(req.body?.itemIds) ? req.body.itemIds : [])
+      .map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0))];
+    if (!ids.length) {
+      return res.status(400).json({ success: false, message: 'Pilih minimal 1 item untuk diselesaikan' });
+    }
+    const actorId = Number(req.auth?.employeeId) || Number(req.body?.employeeId) || null;
+
+    await connection.beginTransaction();
+    const [orderRows] = await connection.query(
+      'SELECT * FROM tr_transaction WHERE id = ? OR order_no = ? LIMIT 1 FOR UPDATE',
+      [id, id]
+    );
+    if (!orderRows.length) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, message: 'Nota tidak ditemukan' });
+    }
+    const order = orderRows[0];
+    if (Number(order.is_delete_requested) === 1) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, message: 'Nota sedang diajukan hapus, tidak bisa diselesaikan' });
+    }
+
+    const [allItems] = await connection.query(
+      `SELECT id, service_name, item_work_status FROM tr_transaction_detail
+       WHERE transaction_id = ? AND is_production = 1 FOR UPDATE`,
+      [order.id]
+    );
+    const targets = allItems.filter((it) => ids.includes(Number(it.id))
+      && !['Selesai', 'Dibatalkan'].includes(it.item_work_status || 'Antrean'));
+    if (!targets.length) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, message: 'Item terpilih sudah Selesai / Dibatalkan' });
+    }
+
+    await connection.query(
+      `UPDATE tr_transaction_detail
+       SET item_work_status = 'Selesai', item_completed_at = COALESCE(item_completed_at, NOW())
+       WHERE transaction_id = ? AND id IN (${targets.map(() => '?').join(',')})`,
+      [order.id, ...targets.map((t) => t.id)]
+    );
+
+    const targetIds = new Set(targets.map((t) => Number(t.id)));
+    const statuses = allItems.map((it) => (targetIds.has(Number(it.id)) ? 'Selesai' : (it.item_work_status || 'Antrean')));
+    const accumulated = computeAccumulatedWorkPercentage(statuses);
+    const active = statuses.filter((s) => s !== 'Dibatalkan');
+    const allDone = active.length > 0 && active.every((s) => s === 'Selesai');
+
+    await connection.query(
+      `UPDATE tr_transaction
+       SET work_status = ?, ${allDone ? 'picked_up_at = COALESCE(picked_up_at, NOW()),' : ''} updated_at = NOW()
+       WHERE id = ?`,
+      [accumulated, order.id]
+    );
+
+    const names = targets.map((t) => t.service_name).join(', ');
+    await connection.query(
+      'INSERT INTO tr_transaction_status_log (transaction_id, status, employee_id, notes) VALUES (?, ?, ?, ?)',
+      [order.id, 'Selesai', actorId || 167,
+        `Selesaikan nota: ${targets.length} item → Selesai (${names}) · rata-rata nota: ${accumulated}%`.slice(0, 1000)]
+    );
+
+    await connection.commit();
+
+    emitDashboardRefresh('transaction:updated', {
+      outletId: order.outlet_id,
+      orderNo: order.order_no,
+      transactionId: order.id,
+      workStatus: accumulated
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: allDone
+        ? `Nota ${order.order_no} selesai (${targets.length} item)`
+        : `${targets.length} item diselesaikan`,
+      data: { orderNo: order.order_no, completed: targets.length, workStatus: accumulated, allDone }
+    });
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    console.error('Error completeTransactionItems:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menyelesaikan item nota' });
+  } finally {
+    connection.release();
+  }
+};
+
+/**
  * PATCH /api/transactions/:id/pay
  * Pelunasan pembayaran nota di kasir
  */

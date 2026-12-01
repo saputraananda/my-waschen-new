@@ -5,6 +5,7 @@ import {
   getTransactionDetail,
   updateWorkStatus,
   updateItemWorkStatus,
+  completeTransactionItems,
   updateFulfillment,
   markTransactionAsPaid,
   requestDeleteTransaction,
@@ -40,6 +41,7 @@ router.post('/item-photo', requirePosAuth, uploadItemPhotoFile, verifyUploadCont
 router.post('/:id/items/:itemId/photo', requirePosAuth, uploadItemPhotoFile, verifyUploadContents, uploadItemPhoto);
 router.delete('/:id/items/:itemId/photos/:photoId', requirePosAuth, deleteItemPhoto);
 router.get('/:orderNo', getTransactionDetail);
+router.patch('/:id/complete-items', requirePosAuth, completeTransactionItems);
 router.patch('/:id/items/:itemId/status', updateItemWorkStatus);
 router.put('/:id/items/:itemId/status', updateItemWorkStatus);
 router.patch('/:id/cleanox-items/:cleanoxId/decision', requirePosAuth, decideCleanoxHold);
