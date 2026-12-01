@@ -1,4 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import DateModeFilter from '../../components/DateModeFilter.jsx';
+import { getCutoffMonthKey, getCutoffRangeForMonth, formatDateKeyId } from '../../utils/dateCutoffFilter.js';
+import { useRememberedState } from '../../hooks/usePageMemory.js';
 import { getSocket } from '../../utils/socket.js';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
@@ -27,6 +30,7 @@ export const mapCashLogFromApi = (p) => ({
   requesterName: p.cashier_name || null,
   reviewerName: p.reviewer_name || null,
   date: new Date(p.transaction_date).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
+  ts: new Date(p.transaction_date).getTime() || 0,
   createdBy: 'Staff Kasir'
 });
 
@@ -45,6 +49,20 @@ export default function PettyCash() {
   const [drawerMeta, setDrawerMeta] = useState({ approvedIn: 0, approvedOut: 0, pendingOut: 0 });
   const [pendingCount, setPendingCount] = useState(0);
   const isApprover = isHqUser();
+
+  // Filter periode daftar (default Cutoff 26 → 25, sama seperti halaman lain)
+  const [dateMode, setDateMode] = useRememberedState('pettyCash.dateMode', 'cutoff');
+  const [cutoffMonth, setCutoffMonth] = useRememberedState('pettyCash.cutoffMonth', getCutoffMonthKey());
+  const [rangeStart, setRangeStart] = useRememberedState('pettyCash.rangeStart', '');
+  const [rangeEnd, setRangeEnd] = useRememberedState('pettyCash.rangeEnd', '');
+  const period = useMemo(() => (
+    dateMode === 'cutoff'
+      ? getCutoffRangeForMonth(cutoffMonth)
+      : { start: rangeStart, end: rangeEnd }
+  ), [dateMode, cutoffMonth, rangeStart, rangeEnd]);
+  const periodLabel = period.start || period.end
+    ? `${period.start ? formatDateKeyId(period.start) : 'Awal'} – ${period.end ? formatDateKeyId(period.end) : 'Sekarang'}`
+    : 'Semua tanggal';
 
   const showToast = (title, message, type = 'success') => {
     showAlert({ title, message, type });
@@ -86,9 +104,11 @@ export default function PettyCash() {
   const fetchPettyCash = async () => {
     try {
       const outletId = localStorage.getItem('activeOutletId') || activeOutletId;
-      const res = await axios.get('/api/petty-cash', {
-        params: outletId ? { outlet_id: outletId } : undefined
-      });
+      const params = {};
+      if (outletId) params.outlet_id = outletId;
+      if (period.start) params.start_date = period.start;
+      if (period.end) params.end_date = period.end;
+      const res = await axios.get('/api/petty-cash', { params });
       if (res.data?.success) {
         const floatVal = res.data.initialPettyCash ?? res.data.initialFloat;
         if (typeof floatVal === 'number') setInitialPettyCashFloat(floatVal);
@@ -113,6 +133,13 @@ export default function PettyCash() {
   useEffect(() => {
     if (activeOutletId) fetchPettyCash();
   }, [activeOutletId]);
+
+  // Ganti periode → muat ulang daftar
+  const periodMounted = useRef(false);
+  useEffect(() => {
+    if (!periodMounted.current) { periodMounted.current = true; return; }
+    fetchPettyCash();
+  }, [period.start, period.end]);
 
   // Update otomatis: approve / tolak / edit / hapus (dari POS atau Alora SuperApp) → hitung ulang saldo laci.
   const fetchRef = useRef(fetchPettyCash);
@@ -191,6 +218,23 @@ export default function PettyCash() {
             activeOutletName={activeOutletName}
             isApprover={isApprover}
             onRefresh={fetchPettyCash}
+            periodLabel={periodLabel}
+            dateFilter={(
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+                <DateModeFilter
+                  mode={dateMode}
+                  onModeChange={setDateMode}
+                  rangeStart={rangeStart}
+                  rangeEnd={rangeEnd}
+                  onRangeStartChange={setRangeStart}
+                  onRangeEndChange={setRangeEnd}
+                  cutoffMonth={cutoffMonth}
+                  onCutoffMonthChange={setCutoffMonth}
+                  showCutoffLabel={false}
+                />
+                <span className="text-[11px] font-bold text-slate-400">{periodLabel}</span>
+              </div>
+            )}
           />
         )}
 

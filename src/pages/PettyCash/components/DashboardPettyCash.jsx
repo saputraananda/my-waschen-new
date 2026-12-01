@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { Search, Check, X, Clock, ChevronRight, FileText, ImageOff, Maximize2 } from 'lucide-react';
+import { Search, Check, X, Clock, ChevronRight, FileText, ImageOff, Maximize2, FileSpreadsheet, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import { exportPettyCashToExcel } from '../../../utils/exportPettyCash.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import ImageLightbox from '../../../components/ImageLightbox.jsx';
 import { formatEmployeeName } from '../../../utils/FormatName.js';
@@ -175,7 +176,9 @@ export default function DashboardPettyCash({
   pendingCount = 0,
   activeOutletName,
   isApprover,
-  onRefresh
+  onRefresh,
+  dateFilter = null,
+  periodLabel = ''
 }) {
   const { showAlert, showConfirm } = useAppDialog();
   const [searchQuery, setSearchQuery] = useState('');
@@ -184,13 +187,12 @@ export default function DashboardPettyCash({
   const [reviewingId, setReviewingId] = useState(null);
   const [detailLog, setDetailLog] = useState(null);
 
-  // Semua angka kartu = shift yang sedang buka (dihitung server). Uang di laci sudah dikurangi
+  // Uang di laci = posisi laci SAAT INI (shift yang sedang buka, dihitung server): sudah dikurangi
   // pengeluaran yang masih Pengajuan; bila ditolak admin, otomatis kembali.
-  const totalCashIn = drawerMeta?.approvedIn || 0;
-  const totalCashOut = drawerMeta?.approvedOut || 0;
   const netCashInDrawer = Number.isFinite(currentBalance)
     ? currentBalance
-    : initialPettyCashFloat + totalCashIn - totalCashOut;
+    : initialPettyCashFloat + (drawerMeta?.approvedIn || 0) - (drawerMeta?.approvedOut || 0);
+  const [exporting, setExporting] = useState(false);
 
   const filteredLogs = cashLogs.filter(log => {
     const matchesSearch = log.desc.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -198,7 +200,40 @@ export default function DashboardPettyCash({
     const matchType = selectedTypeFilter === 'Semua' || log.type === selectedTypeFilter;
     const matchStatus = selectedStatusFilter === 'Semua' || log.status === selectedStatusFilter;
     return matchesSearch && matchType && matchStatus;
-  });
+  }).sort((a, b) => (b.ts || 0) - (a.ts || 0) || (Number(b.id) || 0) - (Number(a.id) || 0));
+
+  // Kartu Kas Masuk / Keluar / Menunggu = mengikuti filter aktif (periode, cari, status, jenis)
+  const sumApproved = (type) => filteredLogs
+    .filter((l) => l.type === type && l.status === 'Disetujui')
+    .reduce((s, l) => s + (Number(l.amount) || 0), 0);
+  const totalCashIn = sumApproved('Masuk');
+  // Kas keluar dipisah: Petty Cash (uang laci) vs Central Cash (uang manajemen, tidak kurangi laci)
+  const totalOutCentral = filteredLogs
+    .filter((l) => l.type === 'Keluar' && l.status === 'Disetujui' && l.isPettyCash === false)
+    .reduce((s, l) => s + (Number(l.amount) || 0), 0);
+  const totalOutPetty = sumApproved('Keluar') - totalOutCentral;
+  const filteredPending = filteredLogs.filter((l) => l.status === 'Pengajuan').length;
+
+  const handleExport = async () => {
+    if (!filteredLogs.length || exporting) return;
+    setExporting(true);
+    try {
+      const parts = [];
+      if (selectedStatusFilter !== 'Semua') parts.push(`Status ${selectedStatusFilter}`);
+      if (selectedTypeFilter !== 'Semua') parts.push(`Kas ${selectedTypeFilter}`);
+      if (searchQuery.trim()) parts.push(`Cari "${searchQuery.trim()}"`);
+      await exportPettyCashToExcel({
+        logs: filteredLogs,
+        outletName: activeOutletName,
+        periodLabel,
+        filterLabel: parts.join(' · ')
+      });
+    } catch (err) {
+      await showAlert({ title: 'Gagal Export', message: err?.message || 'Gagal membuat file Excel', type: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleReview = async (log, action) => {
     if (action === 'reject') {
@@ -238,74 +273,106 @@ export default function DashboardPettyCash({
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className="bg-gradient-to-tr from-[#420a2c] to-[#5f1340] text-white rounded-2xl p-5 shadow-md flex flex-col justify-between">
+      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-4">
+        <div className="col-span-2 lg:col-span-4 xl:col-span-1 bg-gradient-to-tr from-[#420a2c] to-[#5f1340] text-white rounded-2xl p-4 sm:p-5 shadow-md flex flex-col justify-between">
           <span className="text-[10px] uppercase font-bold tracking-widest text-rose-200 block">Uang Tunai Di Laci</span>
-          <span className="text-2xl font-black block mt-2 text-amber-300">Rp {netCashInDrawer.toLocaleString('id-ID')}</span>
-          <span className="text-[10px] text-rose-100/80 block mt-2 font-medium">Laci Shift ({activeOutletName})</span>
+          <span className="text-2xl font-black block mt-1.5 sm:mt-2 text-amber-300 tabular-nums">Rp {netCashInDrawer.toLocaleString('id-ID')}</span>
+          <span className="text-[10px] text-rose-100/80 block mt-1.5 sm:mt-2 font-medium truncate">Saat ini · Laci Shift ({activeOutletName})</span>
         </div>
 
-        <div className="bg-white border border-[#e0e0e0] rounded-2xl p-5 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Kas Masuk (Disetujui)</span>
-          <span className="text-lg font-black text-emerald-700 block mt-1">+ Rp {totalCashIn.toLocaleString('id-ID')}</span>
-        </div>
-
-        <div className="bg-white border border-[#e0e0e0] rounded-2xl p-5 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Kas Keluar (Disetujui)</span>
-          <span className="text-lg font-black text-rose-700 block mt-1">- Rp {totalCashOut.toLocaleString('id-ID')}</span>
-        </div>
-
-        <div className="bg-white border border-amber-200 rounded-2xl p-5 shadow-xs">
-          <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider block flex items-center gap-1">
-            <Clock className="h-3.5 w-3.5" /> Menunggu Persetujuan
+        <div className="min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3.5 sm:p-5 shadow-xs">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="h-5 w-5 rounded-md bg-emerald-50 text-emerald-600 grid place-items-center shrink-0"><ArrowDownLeft className="h-3.5 w-3.5" /></span>
+            Kas Masuk<span className="hidden sm:inline">&nbsp;(Disetujui)</span>
           </span>
-          <span className="text-2xl font-black text-amber-700 block mt-1">{pendingCount}</span>
+          <span className="text-base sm:text-lg font-black text-emerald-700 block mt-1.5 truncate tabular-nums">+ Rp {totalCashIn.toLocaleString('id-ID')}</span>
+          {periodLabel && <span className="hidden sm:block text-[10px] text-slate-400 mt-1 font-semibold">{periodLabel}</span>}
+        </div>
+
+        <div className="min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3.5 sm:p-5 shadow-xs">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="h-5 w-5 rounded-md bg-rose-50 text-rose-600 grid place-items-center shrink-0"><ArrowUpRight className="h-3.5 w-3.5" /></span>
+            Keluar Petty Cash
+          </span>
+          <span className="text-base sm:text-lg font-black text-rose-700 block mt-1.5 truncate tabular-nums">Rp {totalOutPetty.toLocaleString('id-ID')}</span>
+          <span className="block text-[10px] text-slate-400 mt-1 font-semibold truncate">Mengurangi laci<span className="hidden sm:inline"> · disetujui</span></span>
+        </div>
+
+        <div className="min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3.5 sm:p-5 shadow-xs">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span className="h-5 w-5 rounded-md bg-amber-50 text-amber-600 grid place-items-center shrink-0"><ArrowUpRight className="h-3.5 w-3.5" /></span>
+            Keluar Central Cash
+          </span>
+          <span className="text-base sm:text-lg font-black text-amber-700 block mt-1.5 truncate tabular-nums">Rp {totalOutCentral.toLocaleString('id-ID')}</span>
+          <span className="block text-[10px] text-slate-400 mt-1 font-semibold truncate">Tidak kurangi laci<span className="hidden sm:inline"> · disetujui</span></span>
+        </div>
+
+        <div className="min-w-0 bg-white border border-amber-200 rounded-2xl p-3.5 sm:p-5 shadow-xs">
+          <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider flex items-center gap-1">
+            <Clock className="h-3.5 w-3.5 shrink-0" /> Menunggu<span className="hidden sm:inline">&nbsp;Persetujuan</span>
+          </span>
+          <span className="block">
+            <span className="text-xl sm:text-2xl font-black text-amber-700 block mt-1">{filteredPending}</span>
+            {pendingCount > filteredPending && (
+              <span className="text-[10px] text-amber-600/80 block mt-1 font-semibold">dari {pendingCount} total</span>
+            )}
+          </span>
         </div>
       </div>
 
       <div className="bg-white border border-[#e0e0e0] rounded-3xl p-4 sm:p-6 shadow-xs flex flex-col gap-4">
-        <div className="flex flex-col lg:flex-row justify-between items-center gap-4 pb-4 border-b border-[#e0e0e0]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">{dateFilter}</div>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting || filteredLogs.length === 0}
+            className="w-full sm:w-auto whitespace-nowrap px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            title="Export Excel sesuai filter"
+          >
+            <FileSpreadsheet className="h-4 w-4 shrink-0" />
+            {exporting ? 'Mengekspor...' : 'Export Excel'}
+          </button>
+        </div>
+        <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-3 lg:gap-4 pb-4 border-b border-[#e0e0e0]">
           <div className="relative w-full lg:w-72">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Contoh : Beli tabung gas / Operasional"
+              placeholder="Cari kategori / keterangan"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-[#e0e0e0] rounded-xl text-xs font-bold outline-none focus:border-[#5f1340]"
+              className="w-full pl-10 pr-4 py-2.5 sm:py-2 border border-[#e0e0e0] rounded-xl text-xs font-bold outline-none focus:border-[#5f1340]"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 justify-end">
-            {['Semua', 'Pengajuan', 'Disetujui', 'Ditolak'].map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setSelectedStatusFilter(st)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer ${
-                  selectedStatusFilter === st
-                    ? 'bg-[#5f1340] text-white'
-                    : 'bg-[#f8f8f8] text-slate-600 hover:bg-[#e0e0e0]'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
+          {/* HP: dua baris chip yang bisa digeser; laptop: satu baris */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:justify-end min-w-0">
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
+              {['Semua', 'Pengajuan', 'Disetujui', 'Ditolak'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setSelectedStatusFilter(st)}
+                  className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer ${selectedStatusFilter === st ? 'bg-[#5f1340] text-white' : 'bg-[#f8f8f8] text-slate-600 hover:bg-[#e0e0e0]'}`}
+                >
+                  {st === 'Semua' ? 'Semua Status' : st}
+                </button>
+              ))}
+            </div>
             <span className="w-px h-6 bg-[#e0e0e0] hidden sm:block" />
-            {['Semua', 'Masuk', 'Keluar'].map(type => (
-              <button
-                key={type}
-                type="button"
-                onClick={() => setSelectedTypeFilter(type)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer ${
-                  selectedTypeFilter === type
-                    ? 'bg-slate-700 text-white'
-                    : 'bg-[#f8f8f8] text-slate-600'
-                }`}
-              >
-                {type === 'Semua' ? 'Semua Tipe' : type}
-              </button>
-            ))}
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
+              {['Semua', 'Masuk', 'Keluar'].map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setSelectedTypeFilter(type)}
+                  className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer ${selectedTypeFilter === type ? 'bg-slate-700 text-white' : 'bg-[#f8f8f8] text-slate-600 hover:bg-[#e0e0e0]'}`}
+                >
+                  {type === 'Semua' ? 'Semua Jenis' : `Uang ${type}`}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -316,9 +383,10 @@ export default function DashboardPettyCash({
             <div className="hidden md:block overflow-hidden rounded-2xl border border-[#e0e0e0]/80">
               <table className="w-full table-fixed text-left border-collapse">
                 <colgroup>
-                  <col className="w-[180px]" />
+                  <col className="w-[170px]" />
+                  <col className="w-[120px]" />
                   <col />
-                  <col className="w-[230px]" />
+                  <col className="w-[210px]" />
                   <col className="w-[130px]" />
                   <col className="w-[160px]" />
                   <col className="w-[44px]" />
@@ -326,6 +394,7 @@ export default function DashboardPettyCash({
                 <thead>
                   <tr className="bg-[#f8f8f8] text-[10px] uppercase font-extrabold tracking-wider text-slate-400">
                     <th className="py-3 pl-5 pr-3">Tanggal</th>
+                    <th className="py-3 px-3">Jenis</th>
                     <th className="py-3 px-3">Kategori</th>
                     <th className="py-3 px-3">Pengaju</th>
                     <th className="py-3 px-3">Status</th>
@@ -345,6 +414,11 @@ export default function DashboardPettyCash({
                         title="Klik untuk melihat rincian & bukti"
                       >
                         <td className="py-3.5 pl-5 pr-3 text-xs font-semibold text-slate-500 whitespace-nowrap">{log.date}</td>
+                        <td className="py-3.5 px-3">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black whitespace-nowrap ${isOut ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                            {isOut ? 'Uang Keluar' : 'Uang Masuk'}
+                          </span>
+                        </td>
                         <td className="py-3.5 px-3">
                           <span className={`block truncate text-sm font-extrabold ${rejected ? 'text-slate-400 line-through' : 'text-[#313030]'}`}>
                             {log.category || '-'}
@@ -373,8 +447,8 @@ export default function DashboardPettyCash({
               </table>
             </div>
 
-            {/* HP: baris ringkas */}
-            <ul className="md:hidden divide-y divide-[#e0e0e0]/70 rounded-2xl border border-[#e0e0e0]/80 overflow-hidden">
+            {/* HP: kartu per transaksi */}
+            <ul className="md:hidden space-y-2.5">
               {filteredLogs.map((log) => {
                 const isOut = log.type === 'Keluar';
                 const rejected = log.status === 'Ditolak';
@@ -383,25 +457,39 @@ export default function DashboardPettyCash({
                     <button
                       type="button"
                       onClick={() => setDetailLog(log)}
-                      className="w-full flex items-center gap-3 px-4 py-3 text-left active:bg-[#5f1340]/[0.04] cursor-pointer"
+                      className={`relative w-full overflow-hidden rounded-2xl border bg-white pl-4 pr-3 py-3 text-left shadow-2xs active:scale-[0.99] transition-transform cursor-pointer ${
+                        log.status === 'Pengajuan' ? 'border-amber-200' : 'border-[#e0e0e0]'
+                      } ${rejected ? 'opacity-70' : ''}`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className={`truncate text-sm font-extrabold ${rejected ? 'text-slate-400 line-through' : 'text-[#313030]'}`}>{log.category || '-'}</span>
-                          {log.status !== 'Disetujui' && (
-                            <span className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9px] font-black ${STATUS_STYLE[log.status] || 'bg-slate-100 text-slate-600'}`}>
-                              {log.status}
-                            </span>
+                      <span className={`absolute left-0 top-0 bottom-0 w-1 ${isOut ? 'bg-rose-500' : 'bg-emerald-500'}`} aria-hidden />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black ${isOut ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                          {isOut ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownLeft className="h-3 w-3" />}
+                          {isOut ? 'Uang Keluar' : 'Uang Masuk'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${STATUS_STYLE[log.status] || 'bg-slate-100 text-slate-600'}`}>
+                          {log.status || 'Pengajuan'}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-end justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className={`text-sm font-extrabold leading-snug ${rejected ? 'text-slate-400 line-through' : 'text-[#313030]'}`}>
+                            {log.category || '-'}
+                          </p>
+                          {log.desc && log.desc !== log.category && (
+                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 line-clamp-2">{log.desc}</p>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-400">
-                          {log.date}{log.requesterName ? ` · ${formatEmployeeName(log.requesterName)}` : ''}
-                        </p>
+                        <span className={`shrink-0 text-base font-black tabular-nums whitespace-nowrap ${isOut ? 'text-rose-600' : 'text-emerald-600'} ${rejected ? 'line-through' : ''}`}>
+                          {isOut ? '−' : '+'} {formatRp(log.amount)}
+                        </span>
                       </div>
-                      <span className={`shrink-0 text-sm font-black tabular-nums ${isOut ? 'text-rose-600' : 'text-emerald-600'} ${rejected ? 'opacity-50' : ''}`}>
-                        {isOut ? '−' : '+'} {formatRp(log.amount)}
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                      <div className="mt-2.5 pt-2 border-t border-dashed border-[#e0e0e0] flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-400">
+                        <span className="truncate">
+                          {log.date}{log.requesterName ? ` · ${formatEmployeeName(log.requesterName)}` : ''}
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                      </div>
                     </button>
                   </li>
                 );

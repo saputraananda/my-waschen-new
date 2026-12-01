@@ -8,6 +8,7 @@ import { getEmployeeNames, formatEmployeeLabel } from '../utils/employeeNames.js
 import { getShiftPaymentFrom, getShiftRevenue } from '../utils/revenue.js';
 import { findEmployeeIdByPin, getManagementEmployee } from '../utils/employeePin.js';
 import { todayWibISO, formatWibWeekdayUpper, formatWibDateLong } from '../utils/wib.js';
+import { getDrawerSummary } from '../utils/pettyDrawer.js';
 
 const formatRp = (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
 
@@ -189,15 +190,11 @@ export async function autoCloseStaleShifts(outletId = null) {
       const closedShift = { ...shift, closed_at: closedAt };
       const rev = await getShiftRevenue(closedShift);
 
-      const [pettyOutRows] = await myWaschenPool.query(
-        `SELECT COALESCE(SUM(amount),0) AS total FROM tr_petty_cash
-         WHERE outlet_id = ? AND type = 'Keluar' AND shift_id = ? AND status IN ('Disetujui', 'Pengajuan')
-           AND COALESCE(is_petty_cash, 1) = 1`,
-        [shift.outlet_id, shift.id]
-      );
-      const pettyOut = parseFloat(pettyOutRows[0]?.total) || 0;
+      // Petty cash sistem: modal + kas masuk − pengeluaran (rentang tanggal shift). Boleh minus.
+      const drawer = await getDrawerSummary(shift.outlet_id, myWaschenPool, { shift, until: closedAt });
+      const pettyOut = drawer.approvedOut + drawer.pendingOut;
       const expected = parseFloat(shift.expected_cash ?? shift.initial_cash) || 0;
-      const petty = Math.max(0, (parseFloat(shift.initial_petty_cash) || 0) - pettyOut);
+      const petty = drawer.drawerBalance;
 
       const reportText = await buildReportText({
         outletId: shift.outlet_id,
@@ -830,13 +827,8 @@ export const closeShift = async (req, res) => {
     // Pengeluaran petty cash — hanya untuk report, TIDAK mengurangi cash modal.
     // Termasuk yang masih Pengajuan (uang sudah keluar dari laci); Ditolak tidak dihitung.
     // Cash modal (kembalian) dan petty cash (belanja outlet) adalah dua laci terpisah.
-    const [pettyOutRows] = await myWaschenPool.query(
-      `SELECT COALESCE(SUM(amount),0) AS total FROM tr_petty_cash
-       WHERE outlet_id = ? AND type = 'Keluar' AND shift_id = ? AND status IN ('Disetujui', 'Pengajuan')
-         AND COALESCE(is_petty_cash, 1) = 1`,
-      [shift.outlet_id, shiftId]
-    );
-    const pettyOut = parseFloat(pettyOutRows[0]?.total) || 0;
+    const drawer = await getDrawerSummary(shift.outlet_id, myWaschenPool, { shift });
+    const pettyOut = drawer.approvedOut + drawer.pendingOut;
 
     // expected_cash = modal kembalian yang diisi saat open shift, jangan ditimpa.
     // Revenue transaksi & petty cash tidak mengalir ke laci kembalian.

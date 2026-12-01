@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { formatRupiah, parseRupiah } from '../../utils/FormatRupiah.js';
+import { formatRupiah, parseRupiah, formatSignedRupiah, parseSignedRupiah } from '../../utils/FormatRupiah.js';
 import { formatEmployeeName } from '../../utils/FormatName.js';
 import { exportShiftTransactionsToExcel } from '../../utils/exportDailyReport.js';
 import { Check, X, ClipboardCheck, AlertTriangle, FileSpreadsheet, Loader2 } from 'lucide-react';
@@ -134,7 +134,7 @@ export default function CloseShiftModal({
     loadTxns();
     if (shift) {
       setActualCash(formatRupiah(String(Math.round(parseFloat(shift.initial_cash) || 0))));
-      setActualPetty(formatRupiah(String(Math.round(parseFloat(shift.initial_petty_cash) || 0))));
+      setActualPetty(formatSignedRupiah(Math.round(parseFloat(shift.initial_petty_cash) || 0)));
       // Usulan petty cash aktual = uang di laci shift ini (modal awal − pengeluaran, termasuk yang masih
       // Pengajuan). Kasir tetap bisa mengubahnya sesuai hitungan fisik.
       if (shift.outlet_id) {
@@ -143,7 +143,8 @@ export default function CloseShiftModal({
             const meta = res.data?.meta || {};
             if (!res.data?.success || Number(meta.shiftId) !== Number(shiftId)) return;
             const bal = Number(res.data.currentBalance);
-            if (Number.isFinite(bal)) setActualPetty(formatRupiah(String(Math.max(0, Math.round(bal)))));
+            // Saldo boleh minus (laci berutang) — jangan dipaksa 0, dibawa ke shift berikutnya
+            if (Number.isFinite(bal)) setActualPetty(formatSignedRupiah(Math.round(bal)));
           })
           .catch(() => {});
       }
@@ -183,7 +184,7 @@ export default function CloseShiftModal({
     try {
       const res = await axios.post(`/api/shifts/${shiftId}/close`, {
         actualCash: parseRupiah(actualCash),
-        actualPettyCash: parseRupiah(actualPetty),
+        actualPettyCash: parseSignedRupiah(actualPetty),
         declaredRevenueTunai: parseRupiah(revenueTunai),
         declaredRevenueNonTunai: parseRupiah(revenueNonTunai),
         declaredRevenue: parseRupiah(revenueTunai) + parseRupiah(revenueNonTunai),
@@ -487,7 +488,7 @@ export default function CloseShiftModal({
                   required
                   type="text"
                   value={actualPetty}
-                  onChange={(e) => setActualPetty(formatRupiah(e.target.value))}
+                  onChange={(e) => setActualPetty(formatSignedRupiah(e.target.value))}
                   className="w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl font-black text-sm outline-none focus:border-[#5f1340]"
                 />
               </div>

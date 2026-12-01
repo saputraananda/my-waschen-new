@@ -4,6 +4,7 @@ import { emitDashboardRefresh } from '../socket.js';
 import { isHqApprover } from '../utils/cashierGuard.js';
 import { buildUploadPublicUrl, PETTY_CASH_EVIDENCE_SUBDIR, safeUnlinkAbsPath, safeUnlinkUploadUrl } from '../middleware/upload.js';
 import { getEmployeeNames } from '../utils/employeeNames.js';
+import { getDrawerSummary, findShiftIdForDate, PETTY_BALANCE_ROW_SQL } from '../utils/pettyDrawer.js';
 
 /** Tambah nama pengaju (cashier_name) & peninjau (reviewer_name) ke tiap baris. */
 async function attachPettyNames(rows) {
@@ -52,7 +53,7 @@ function parseTransactionDate(value) {
  * - Kas Masuk  = "uang dari mana?" (Petty Cash / Central Cash dari Tim Management) → SELALU menambah kas laci.
  * - Kas Keluar = "pakai uang siapa?" → hanya Petty Cash yang mengurangi kas laci; Central Cash tidak.
  */
-export const PETTY_BALANCE_ROW_SQL = "(type = 'Masuk' OR COALESCE(is_petty_cash, 1) = 1)";
+export { PETTY_BALANCE_ROW_SQL };
 
 function usesPettyCashBalance(row) {
   return row?.type === 'Masuk' || parseIsPettyCash(row?.is_petty_cash, 1) === 1;
@@ -87,43 +88,7 @@ const getOpenShiftPettyFloat = async (outletId) => {
   };
 };
 
-/**
- * Ringkasan laci petty cash untuk SHIFT YANG SEDANG BUKA di outlet ini.
- * Modal awal shift sudah membawa sisa aktual shift sebelumnya, jadi hanya mutasi shift ini yang dihitung
- * (mutasi shift lama tidak dipotong dua kali). Outlet tanpa shift terbuka: mutasi tanpa shift_id.
- * - Masuk: dihitung setelah Disetujui.
- * - Keluar: dihitung sejak Pengajuan (uang sudah keluar dari laci); Ditolak tidak dihitung → saldo kembali.
- */
-async function getDrawerSummary(outletId, connection = myWaschenPool) {
-  const oid = parseInt(outletId, 10);
-  const empty = { shiftId: null, initialPettyCash: 0, approvedIn: 0, approvedOut: 0, pendingOut: 0, approvedBalance: 0, drawerBalance: 0 };
-  if (!oid) return empty;
-
-  const { shiftId, initialPettyCash } = await getOpenShiftPettyFloat(oid);
-  const [[row]] = await connection.query(
-    `SELECT
-       COALESCE(SUM(CASE WHEN type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS approved_in,
-       COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
-       COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out
-     FROM tr_petty_cash
-     WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL}
-       AND ${shiftId ? 'shift_id = ?' : 'shift_id IS NULL'}`,
-    [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid, ...(shiftId ? [shiftId] : [])]
-  );
-  const approvedIn = parseFloat(row?.approved_in) || 0;
-  const approvedOut = parseFloat(row?.approved_out) || 0;
-  const pendingOut = parseFloat(row?.pending_out) || 0;
-  const approvedBalance = initialPettyCash + approvedIn - approvedOut;
-  return {
-    shiftId,
-    initialPettyCash,
-    approvedIn,
-    approvedOut,
-    pendingOut,
-    approvedBalance,
-    drawerBalance: approvedBalance - pendingOut
-  };
-}
+// getDrawerSummary: lihat utils/pettyDrawer.js (rentang tanggal shift, saldo boleh minus)
 
 /** Saldo efektif disetujui (snapshot balance_before / balance_after). */
 async function getApprovedBalance(outletId, connection = myWaschenPool) {
@@ -135,7 +100,9 @@ async function getApprovedBalance(outletId, connection = myWaschenPool) {
  */
 export const getPettyCashLogs = async (req, res) => {
   try {
-    const { outlet_id, type, status } = req.query;
+    const { outlet_id, type, status, start_date, end_date } = req.query;
+    const isDateKey = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    const hasPeriod = isDateKey(start_date) || isDateKey(end_date);
 
     let sql = 'SELECT * FROM tr_petty_cash WHERE 1=1';
     const params = [];
@@ -155,7 +122,18 @@ export const getPettyCashLogs = async (req, res) => {
       params.push(status);
     }
 
-    sql += ' ORDER BY id DESC LIMIT 100';
+    // Filter periode (tanggal WIB, inklusif) — dipakai filter Cutoff / Range halaman Petty Cash
+    if (isDateKey(start_date)) {
+      sql += ' AND transaction_date >= ?';
+      params.push(`${start_date} 00:00:00`);
+    }
+    if (isDateKey(end_date)) {
+      sql += ' AND transaction_date < DATE_ADD(?, INTERVAL 1 DAY)';
+      params.push(`${end_date} 00:00:00`);
+    }
+
+    // Urut sesuai tanggal transaksi (bukan urutan input), terbaru di atas
+    sql += ` ORDER BY transaction_date DESC, id DESC LIMIT ${hasPeriod ? 2000 : 100}`;
 
     const [rows] = await myWaschenPool.query(sql, params);
 
@@ -164,7 +142,15 @@ export const getPettyCashLogs = async (req, res) => {
     const { initialPettyCash } = drawer;
     const currentBalance = drawer.drawerBalance;
 
-    const pendingCount = rows.filter((r) => r.status === PENDING_STATUS).length;
+    // Kartu "Menunggu Persetujuan" = semua pengajuan outlet (tidak ikut filter periode)
+    let pendingCount = rows.filter((r) => r.status === PENDING_STATUS).length;
+    if (hasPeriod && outletForBalance) {
+      const [[pc]] = await myWaschenPool.query(
+        'SELECT COUNT(*) AS n FROM tr_petty_cash WHERE outlet_id = ? AND status = ?',
+        [outletForBalance, PENDING_STATUS]
+      );
+      pendingCount = Number(pc?.n) || 0;
+    }
 
     return res.status(200).json({
       success: true,
@@ -264,7 +250,12 @@ export const addPettyCashEntry = async (req, res) => {
     const { shiftId: openShiftId, initialPettyCash } = await getOpenShiftPettyFloat(resolvedOutletId);
     // shiftId dari client tidak dipercaya (bisa basi setelah ganti outlet); pakai shift terbuka outlet ini.
     // Outlet tanpa shift (requires_shift = 0) / belum ada shift terbuka: null.
-    const resolvedShiftId = openShiftId || null;
+    let resolvedShiftId = openShiftId || null;
+    // Tanggal mundur → tempel ke shift tanggal itu, bukan shift yang sedang buka
+    if (pickedDate) {
+      const [[tsRow]] = await myWaschenPool.query('SELECT TIMESTAMP(?, CURTIME()) AS ts', [pickedDate]);
+      resolvedShiftId = (await findShiftIdForDate(resolvedOutletId, tsRow.ts)) || null;
+    }
 
     const balanceSnapshot = await getApprovedBalance(resolvedOutletId);
     const isPetty = parseIsPettyCash(isPettyCash, 1);

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { formatRupiah, parseRupiah } from '../../utils/FormatRupiah.js';
+import { formatRupiah, parseRupiah, formatSignedRupiah, parseSignedRupiah } from '../../utils/FormatRupiah.js';
 import { Wallet, AlertTriangle, X, Banknote, ChevronRight } from 'lucide-react';
 
 export default function OpenShiftModal({
@@ -48,7 +48,7 @@ export default function OpenShiftModal({
           setPreviousCash(prevCash);
           setPreviousPettyCash(prevPetty);
           setCashInput(formatRupiah(String(Math.round(prevCash))));
-          setPettyInput(formatRupiah(String(Math.round(prevPetty))));
+          setPettyInput(formatSignedRupiah(Math.round(prevPetty)));
         }
       } catch (err) {
         console.error(err);
@@ -61,7 +61,7 @@ export default function OpenShiftModal({
   }, [outletId]);
 
   const cashNum = parseRupiah(cashInput);
-  const pettyNum = parseRupiah(pettyInput);
+  const pettyNum = parseSignedRupiah(pettyInput);
   const isImbalanced = cashNum !== previousCash || pettyNum !== previousPettyCash;
 
   const doOpen = async (reason) => {
@@ -192,7 +192,7 @@ export default function OpenShiftModal({
                     <label className="text-[10px] font-bold text-slate-500 block mb-1">Petty Cash Kemarin</label>
                     <input
                       disabled
-                      value={formatRupiah(String(Math.round(previousPettyCash)))}
+                      value={formatSignedRupiah(Math.round(previousPettyCash))}
                       className="w-full px-3 py-2 bg-slate-100 border border-[#e0e0e0] rounded-xl font-black text-slate-500 cursor-not-allowed"
                     />
                   </div>
@@ -217,7 +217,7 @@ export default function OpenShiftModal({
                     required
                     type="text"
                     value={pettyInput}
-                    onChange={(e) => setPettyInput(formatRupiah(e.target.value))}
+                    onChange={(e) => setPettyInput(formatSignedRupiah(e.target.value))}
                     className="w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl font-black text-sm text-[#5f1340] outline-none focus:border-[#5f1340]"
                     placeholder="Contoh : 0"
                   />

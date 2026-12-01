@@ -44,7 +44,27 @@ export const formatRupiah = (val, withPrefix = false) => {
  */
 export const parseRupiah = (val) => toIntegerRupiah(val);
 
+/**
+ * Rupiah bertanda (boleh minus) — mis. saldo petty cash laci yang minus.
+ * formatSignedRupiah(-35059) → "-35.059"; input "-35.059" tetap minus.
+ */
+export const formatSignedRupiah = (val) => {
+  if (val === null || val === undefined || val === '') return '';
+  const neg = typeof val === 'number' ? val < 0 : String(val).trim().startsWith('-');
+  const body = formatRupiah(typeof val === 'number' ? Math.abs(val) : String(val).replace(/-/g, ''));
+  if (neg && !body) return '-';
+  return neg ? `-${body}` : body;
+};
+
+export const parseSignedRupiah = (val) => {
+  const neg = String(val ?? '').trim().startsWith('-');
+  const n = toIntegerRupiah(String(val ?? '').replace(/-/g, ''));
+  return neg ? -n : n;
+};
+
 export default {
   formatRupiah,
-  parseRupiah
+  parseRupiah,
+  formatSignedRupiah,
+  parseSignedRupiah
 };
