@@ -25,3 +25,7 @@ dist-ssr/
 uploads/
 # Backup data/skema produksi (lokal saja, jangan di-commit)
 backup_prod/
+
+# Script sekali-jalan ke DB (berisi struktur data) — simpan di backup_prod/scripts, jangan di-commit
+api/scripts/
+*_tmp_*.mjs
