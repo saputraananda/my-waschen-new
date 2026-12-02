@@ -132,7 +132,7 @@ export function groupNotaItems(items = []) {
       continue;
     }
     const name = String(it.name || it.serviceName || 'Layanan').trim();
-    const key = [name.toLowerCase(), unit.toLowerCase(), getUnitPrice(it), it.isDryClean ? 1 : 0,
+    const key = [name.toLowerCase(), unit.toLowerCase(), getUnitPrice(it), it.isDryClean ? 1 : 0, it.isCleanox ? 1 : 0,
       String(it.parfumeName || '').toLowerCase(), it.isGoGreen ? 1 : 0].join('|');
     const g = groups.get(key);
     if (!g) {
