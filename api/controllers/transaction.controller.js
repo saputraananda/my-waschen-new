@@ -1,3 +1,4 @@
+import { isWalletMethod } from '../utils/wallet.js';
 import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
@@ -1714,7 +1715,7 @@ export const requestDeleteTransaction = async (req, res) => {
     }
 
     const paidAmount = parseFloat(order.paid_amount) || 0;
-    const isMemberPay = /saldo member/i.test(order.payment_method || '');
+    const isMemberPay = isWalletMethod(order.payment_method);
     const pending = paidAmount > 0 ? await findPendingRefund(connection, order.id) : null;
     const shouldRefundOnDelete = paidAmount > 0 && !pending;
 

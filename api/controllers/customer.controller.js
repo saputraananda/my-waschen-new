@@ -1,3 +1,4 @@
+import { getWalletBalances } from '../utils/wallet.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { normalizePhone, composeFullAddress } from '../utils/phone.js';
@@ -262,6 +263,18 @@ async function attachDepositSummary(rows) {
     r.deposit_category = x?.category || 'Saldo lama';
   }
 }
+
+/** GET /api/customers/:id/wallets — saldo per kategori (Member/Deposit/Kompensasi/Partnership/KOL). */
+export const getCustomerWallets = async (req, res) => {
+  try {
+    const id = Number(req.params.id) || 0;
+    const map = await getWalletBalances(myWaschenPool, [id]);
+    return res.status(200).json({ success: true, data: map.get(id) || null });
+  } catch (error) {
+    console.error('Error getCustomerWallets:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengambil saldo pelanggan' });
+  }
+};
 
 export const getCustomers = async (req, res) => {
   try {

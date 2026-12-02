@@ -1,3 +1,4 @@
+import { isWalletMethod, insertDepositMutation } from '../utils/wallet.js';
 import { myWaschenPool } from '../db/pool.js';
 import { todayWibISO, toWibDateKey, addWibDays } from '../utils/wib.js';
 import { buildPaymentProofUrl } from '../utils/paymentLog.js';
@@ -257,7 +258,7 @@ export const createMembership = async (req, res) => {
       : topUpAmount;
     const overpaymentAction = String(overpaymentActionRaw || 'change').toLowerCase();
 
-    if (/saldo\s*member/i.test(String(paymentMethod || ''))) {
+    if (isWalletMethod(paymentMethod)) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
@@ -580,7 +581,7 @@ export const createPaidDeposit = async (req, res) => {
     if (!customerId || !packageId) return fail(400, 'Customer dan paket deposit wajib dipilih');
     if (amt <= 0) return fail(400, 'Nominal deposit harus lebih dari 0');
     if (!String(paymentMethod || '').trim()) return fail(400, 'Metode bayar wajib dipilih');
-    if (/saldo\s*member/i.test(String(paymentMethod))) return fail(400, 'Deposit tidak bisa dibayar dengan Potong Saldo Member.');
+    if (isWalletMethod(paymentMethod)) return fail(400, 'Deposit tidak bisa dibayar dengan potong saldo.');
     if (!req.file) return fail(400, 'Bukti pembayaran wajib dilampirkan.');
 
     const [pkgRows] = await connection.query('SELECT * FROM mst_membership_package WHERE id = ? AND is_active = 1 LIMIT 1', [packageId]);
@@ -597,13 +598,20 @@ export const createPaidDeposit = async (req, res) => {
     const before = parseFloat(cust.deposit_balance) || 0;
     const after = before + amt;
     await connection.query('UPDATE mst_customer SET deposit_balance = ?, updated_at = NOW() WHERE id = ?', [after, cust.id]);
-    const [dep] = await connection.query(
-      `INSERT INTO tr_customer_deposit
-         (customer_id, order_id, outlet_id, cashier_employee_id, type, amount, balance_before, balance_after, payment_method, payment_proof_url, membership_id, notes)
-       VALUES (?, NULL, ?, ?, 'Topup', ?, ?, ?, ?, ?, NULL, ?)`,
-      [cust.id, Number(outletId) || null, employeeId, amt, before, after, String(paymentMethod).slice(0, 100), proofUrl,
-        `Deposit${/^deposit$/i.test(String(pkg.name).trim()) ? '' : ` ${pkg.name}`} (non member) Rp ${amt.toLocaleString('id-ID')}${note ? ` — ${note}` : ''}`]
-    );
+    const dep = await insertDepositMutation(connection, {
+      customer_id: cust.id,
+      order_id: null,
+      outlet_id: Number(outletId) || null,
+      cashier_employee_id: employeeId,
+      type: 'Topup',
+      amount: amt,
+      balance_before: before,
+      balance_after: after,
+      payment_method: String(paymentMethod).slice(0, 100),
+      payment_proof_url: proofUrl,
+      membership_id: null,
+      notes: `Deposit${/^deposit$/i.test(String(pkg.name).trim()) ? '' : ` ${pkg.name}`} (non member) Rp ${amt.toLocaleString('id-ID')}${note ? ` — ${note}` : ''}`
+    }, 'Deposit');
     await connection.commit();
     emitDashboardRefresh('customer:updated', { outletId: Number(outletId) || null, customerId: cust.id });
     return res.status(201).json({

@@ -26,7 +26,7 @@ import { formatName } from '../../../utils/FormatName.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import { STATUS_STEPS, DEFAULT_WORK_STATUSES, getWorkPercentage, percentageTone, formatWorkPercentage } from '../../../utils/workStatusMeta.js';
 import { NOTA_QUEUE_TABS, matchesNotaQueueTab, getNotaQueueLabel } from '../../../utils/notaQueueMeta.js';
-import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
@@ -227,6 +227,7 @@ export default function TrackingService({
           ...prev,
           memberBalance: freshBal,
           customerBalance: freshBal,
+          walletBalances: detail?.order?.wallet_balances || null,
           grandTotal: detail?.grandTotal ?? prev.grandTotal,
           paidAmount: detail?.paidAmount ?? prev.paidAmount,
           paymentStatus: detail?.order?.payment_status || prev.paymentStatus
@@ -253,7 +254,7 @@ export default function TrackingService({
       showAlert({ title: 'Sudah Lunas', message: 'Nota ini sudah lunas.', type: 'error' });
       return;
     }
-    if (mainCategory !== 'Tunai' && !proofFile && !paymentProofOptional()) {
+    if (mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory) && !proofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.',
@@ -347,7 +348,7 @@ export default function TrackingService({
       const txnId = paymentModalOrder.dbId || paymentModalOrder.id;
       let proofUrl = paymentDetail?.order?.payment_proof_url || paymentModalOrder.paymentProofUrl || null;
 
-      if (proofFile && mainCategory !== 'Tunai') {
+      if (proofFile && mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory)) {
         const fd = new FormData();
         fd.append('proof', proofFile);
         const up = await axios.post(`/api/history/transactions/${txnId}/payment-proof?stage=before_payment`, fd, {
@@ -1113,6 +1114,10 @@ export default function TrackingService({
                           </p>
                           <PaymentProofFields orderNo={cashProof.orderNo} file={proofFile} onFile={setProofFile} />
                         </div>
+                      ) : isWalletPaymentMethod(mainCategory) ? (
+                        <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
+                          {mainCategory}: tidak perlu upload bukti pembayaran.
+                        </p>
                       ) : mainCategory === 'Tunai' ? (
                         <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
                           Pembayaran tunai: bukti diunggah setelah nota dicetak dan ditandatangani konsumen.

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Receipt, ArrowLeft, CreditCard, Save, Upload, Camera, Loader2, Lock } from 'lucide-react';
 import { formatEmployeeName } from '../../../utils/FormatName.js';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
-import CascadingPaymentSelector from '../../../components/CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
 import QcCameraModal from '../../../components/QcCameraModal.jsx';
 import { buildQcPhotoLines, burnQcPhoto } from '../../../utils/qcPhotoStamp.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
@@ -78,7 +78,8 @@ export default function Payment({
     }
   };
 
-  const isMemberBalanceMethod = mainCategory === 'Potong Saldo Member';
+  // Potong Saldo Member / Deposit / Kompensasi / Partnership / KOL → tanpa bukti bayar
+  const isMemberBalanceMethod = isWalletPaymentMethod(mainCategory);
 
   // Nominal bayar dikunci (Phase 13): Lunas = grand total, tidak bisa diubah.
   // Kurang bayar → catat sebagai DP. Kelebihan bayar → aksi Refund di Riwayat.
@@ -415,7 +416,7 @@ export default function Payment({
 
                 {isMemberBalanceMethod ? (
                   <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
-                    Potong saldo member: tidak perlu upload bukti pembayaran.
+                    {mainCategory}: tidak perlu upload bukti pembayaran.
                   </p>
                 ) : isCash ? (
                   <p className="text-[11px] font-bold text-slate-500 leading-relaxed">

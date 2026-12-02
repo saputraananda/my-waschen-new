@@ -1,3 +1,5 @@
+import { walletFromMethod, getWalletBalances, insertDepositMutation } from './wallet.js';
+
 /**
  * Mutasi saldo deposit pelanggan saat pembayaran transaksi.
  * Nominal bayar dikunci = grand_total (Phase 13): tidak ada lagi kembalian,
@@ -26,8 +28,9 @@ export async function applyDepositOnPayment(connection, {
     [paymentMethod || '', paymentMethod || '', String(paymentMethod || '').toUpperCase()]
   );
 
-  const isMemberBalance = pmRows[0]?.requires_member_balance === 1
-    || /saldo member/i.test(paymentMethod || '');
+  // Potong saldo per kategori (Member / Deposit / Kompensasi / Partnership / KOL)
+  const wallet = walletFromMethod(paymentMethod) || (pmRows[0]?.requires_member_balance === 1 ? 'Member' : null);
+  const isMemberBalance = wallet !== null;
 
   if (!isMemberBalance) {
     return { paidAmount: total, depositDelta: 0, balanceAfter: null, isMemberBalance: false };
@@ -42,9 +45,10 @@ export async function applyDepositOnPayment(connection, {
   }
 
   const balanceBefore = parseFloat(custRows[0].deposit_balance) || 0;
-  if (balanceBefore < total) {
+  const walletBal = (await getWalletBalances(connection, [customerId])).get(Number(customerId))?.[wallet] ?? 0;
+  if (walletBal < total) {
     throw new Error(
-      `Saldo member tidak cukup (tersedia Rp ${balanceBefore.toLocaleString('id-ID')})`
+      `Saldo ${wallet} tidak cukup (tersedia Rp ${walletBal.toLocaleString('id-ID')})`
     );
   }
 
@@ -56,26 +60,23 @@ export async function applyDepositOnPayment(connection, {
   );
 
   // enum type: Topup | Payment_Debit | Refund | Bonus
-  await connection.query(
-    `INSERT INTO tr_customer_deposit
-     (customer_id, outlet_id, cashier_employee_id, type, amount, balance_before, balance_after, payment_method, notes)
-     VALUES (?, ?, ?, 'Payment_Debit', ?, ?, ?, ?, ?)`,
-    [
-      customerId,
-      outletId || null,
-      cashierEmployeeId || null,
-      total,
-      balanceBefore,
-      balanceAfter,
-      paymentMethod || 'Saldo Member',
-      `Pembayaran nota ${orderNo}`
-    ]
-  );
+  await insertDepositMutation(connection, {
+    customer_id: customerId,
+    outlet_id: outletId || null,
+    cashier_employee_id: cashierEmployeeId || null,
+    type: 'Payment_Debit',
+    amount: total,
+    balance_before: balanceBefore,
+    balance_after: balanceAfter,
+    payment_method: paymentMethod || `Potong Saldo ${wallet}`,
+    notes: `Pembayaran nota ${orderNo}`
+  }, wallet);
 
   return {
     paidAmount: total,
     depositDelta: -total,
     balanceAfter,
-    isMemberBalance: true
+    isMemberBalance: true,
+    wallet
   };
 }

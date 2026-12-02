@@ -6,12 +6,14 @@ import HeaderNav from '../../components/HeaderNav';
 import ListMember from './components/ListMember';
 import AddMember from './components/AddMember';
 import DepositRequest from './components/DepositRequest';
+import DepositHistory from './components/DepositHistory';
 import { useAppDialog } from '../../context/AppDialogContext.jsx';
 import {
   CreditCard,
   Users,
   Plus,
-  Wallet
+  Wallet,
+  History
 } from 'lucide-react';
 
 export const mapMemberFromApi = (c, kind = 'member') => {
@@ -98,6 +100,8 @@ export default function Membership() {
       setActiveTab('add');
     } else if (params.get('tab') === 'deposit' || location.state?.tab === 'deposit') {
       setActiveTab('deposit');
+    } else if (params.get('tab') === 'history' || location.state?.tab === 'history') {
+      setActiveTab('history');
     }
   }, [location]);
 
@@ -176,11 +180,12 @@ export default function Membership() {
             </h1>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 sm:gap-1.5 bg-[#f8f8f8] border border-[#e0e0e0] p-1 sm:p-1.5 rounded-2xl w-full xl:w-auto min-w-0">
+          <div className="grid grid-cols-4 gap-1 sm:gap-1.5 bg-[#f8f8f8] border border-[#e0e0e0] p-1 sm:p-1.5 rounded-2xl w-full xl:w-auto min-w-0">
             {[
               ['catalog', Users, 'Daftar Member', 'Daftar'],
               ['add', Plus, 'Tambah Member', 'Member'],
-              ['deposit', Wallet, 'Ajukan Deposit', 'Deposit']
+              ['deposit', Wallet, 'Ajukan Deposit', 'Deposit'],
+              ['history', History, 'Riwayat Pengajuan', 'Riwayat']
             ].map(([key, Icon, label, short]) => (
               <button
                 key={key}
@@ -224,6 +229,8 @@ export default function Membership() {
         )}
 
         {activeTab === 'deposit' && <DepositRequest showToast={showToast} />}
+
+        {activeTab === 'history' && <DepositHistory />}
       </main>
     </div>
   );

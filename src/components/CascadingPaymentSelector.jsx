@@ -2,6 +2,30 @@ import React, { useMemo, useEffect } from 'react';
 import { Building2, ArrowRightLeft, CreditCard, Wallet, Check } from 'lucide-react';
 import { getBankAccountForOutlet, getAllBankAccounts, OUTLET_BANK_ACCOUNTS } from '../utils/bankAccounts.js';
 
+/** Saldo kategori selain Member — metode "Potong Saldo {Kategori}" muncul bila pelanggan punya saldonya. */
+export const EXTRA_WALLETS = ['Deposit', 'Kompensasi', 'Partnership', 'KOL'];
+
+/** Metode bayar yang memotong saldo pelanggan (tanpa bukti bayar). */
+export const isWalletPaymentMethod = (method) => /^potong saldo /i.test(String(method || '').trim());
+
+/** Kategori saldo dari nama metode ("Potong Saldo Deposit" → "Deposit"). */
+export const walletOfMethod = (method) => {
+  const m = String(method || '').trim().match(/^potong saldo (\w+)/i);
+  if (!m) return null;
+  return ['Member', ...EXTRA_WALLETS].find((w) => w.toLowerCase() === m[1].toLowerCase()) || null;
+};
+
+/** Saldo per kategori dari objek pelanggan (wallet_balances dari API; fallback total saldo = Member). */
+export function customerWalletBalances(customer) {
+  const wb = customer?.walletBalances || customer?.wallet_balances || null;
+  const total = parseFloat(
+    customer?.memberBalance ?? customer?.customerBalance ?? customer?.deposit_balance ??
+    customer?.customer_deposit_balance ?? customer?.depositBalance ?? 0
+  ) || 0;
+  if (!wb) return { Member: total };
+  return { Member: Number(wb.Member) || 0, ...Object.fromEntries(EXTRA_WALLETS.map((w) => [w, Number(wb[w]) || 0])) };
+}
+
 export default function CascadingPaymentSelector({
   mainCategory,
   setMainCategory,
@@ -58,6 +82,17 @@ export default function CascadingPaymentSelector({
     return groups;
   }, [paymentMethods, hideMemberBalance]);
 
+  const walletBalances = useMemo(() => customerWalletBalances(selectedCustomer), [selectedCustomer]);
+
+  // Potong Saldo Deposit / Kompensasi / Partnership / KOL — hanya bila pelanggan punya saldo kategori itu
+  const groupList = useMemo(() => {
+    if (hideMemberBalance) return mainGroupList;
+    const extra = EXTRA_WALLETS
+      .filter((w) => (walletBalances[w] || 0) > 0)
+      .map((w) => ({ id: `Potong Saldo ${w}`, label: `Potong Saldo ${w}`, wallet: w }));
+    return [...mainGroupList, ...extra];
+  }, [mainGroupList, walletBalances, hideMemberBalance]);
+
   // 2. Extract sub-items (e.g. Card Types for EDC) matching the selected mainCategory group
   const subItemsForGroup = useMemo(() => {
     if (!paymentMethods || paymentMethods.length === 0) return [];
@@ -68,14 +103,15 @@ export default function CascadingPaymentSelector({
 
   const hasSubItems = subItemsForGroup.length > 1;
   const isTransferBank = mainCategory === 'Transfer Bank';
-  const isMemberBalance = mainCategory === 'Potong Saldo Member';
+  const activeWallet = walletOfMethod(mainCategory);
+  const isMemberBalance = activeWallet !== null;
 
   // Ensure default mainCategory and edcCardType are valid
   useEffect(() => {
-    if (mainGroupList.length > 0 && !mainGroupList.some((g) => g.id === mainCategory)) {
-      setMainCategory(mainGroupList[0].id);
+    if (groupList.length > 0 && !groupList.some((g) => g.id === mainCategory)) {
+      setMainCategory(groupList[0].id);
     }
-  }, [mainGroupList, mainCategory, setMainCategory]);
+  }, [groupList, mainCategory, setMainCategory]);
 
   useEffect(() => {
     if (hasSubItems && !subItemsForGroup.some((item) => item.name === edcCardType)) {
@@ -96,15 +132,7 @@ export default function CascadingPaymentSelector({
     return defaultBankAccount;
   }, [isCrossTransfer, crossBankOutletId, defaultBankAccount]);
 
-  const currentMemberBal = parseFloat(
-    selectedCustomer?.memberBalance ??
-    selectedCustomer?.customerBalance ??
-    selectedCustomer?.deposit_balance ??
-    selectedCustomer?.customer_deposit_balance ??
-    selectedCustomer?.depositBalance ??
-    0
-  );
-  const hasMemberBalance = currentMemberBal >= grandTotal && currentMemberBal > 0;
+  const activeWalletBal = activeWallet ? (walletBalances[activeWallet] || 0) : 0;
 
   return (
     <div className="space-y-3 animate-fade-in">
@@ -124,19 +152,20 @@ export default function CascadingPaymentSelector({
           }}
           className="w-full px-4 py-3 bg-white border border-[#e0e0e0] rounded-2xl text-xs font-bold text-[#313030] outline-none focus:border-[#5f1340] cursor-pointer shadow-2xs"
         >
-          {mainGroupList.map((cat) => {
-            const isMember = cat.id === 'Potong Saldo Member';
-            if (isMember) {
-              if (!hasMemberBalance) {
+          {groupList.map((cat) => {
+            const w = walletOfMethod(cat.id);
+            if (w) {
+              const bal = walletBalances[w] || 0;
+              if (!(bal > 0 && bal >= grandTotal)) {
                 return (
                   <option key={cat.id} value={cat.id} disabled>
-                    {cat.label} (Saldo Tidak Cukup: Rp {currentMemberBal.toLocaleString('id-ID')})
+                    {cat.label} (Saldo Tidak Cukup: Rp {bal.toLocaleString('id-ID')})
                   </option>
                 );
               }
               return (
                 <option key={cat.id} value={cat.id}>
-                  {cat.label} (Saldo: Rp {currentMemberBal.toLocaleString('id-ID')})
+                  {cat.label} (Saldo: Rp {bal.toLocaleString('id-ID')})
                 </option>
               );
             }
@@ -243,16 +272,16 @@ export default function CascadingPaymentSelector({
         </div>
       )}
 
-      {/* Info Potong Saldo Member */}
+      {/* Info Potong Saldo (Member / Deposit / Kompensasi / Partnership / KOL) */}
       {isMemberBalance && (
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900">
           <div className="flex items-center gap-2 font-black mb-1">
             <Wallet className="h-4 w-4" />
-            Potong Saldo Member
+            {mainCategory}
           </div>
           <p>
-            Rp {grandTotal.toLocaleString('id-ID')} akan dipotong dari saldo member.
-            Sisa saldo: Rp {Math.max(0, (selectedCustomer?.memberBalance || 0) - grandTotal).toLocaleString('id-ID')}
+            Rp {grandTotal.toLocaleString('id-ID')} akan dipotong dari saldo {activeWallet}. Tanpa bukti bayar.
+            Sisa saldo {activeWallet}: Rp {Math.max(0, activeWalletBal - grandTotal).toLocaleString('id-ID')}
           </p>
         </div>
       )}

@@ -6,7 +6,8 @@ import {
   createCustomer,
   updateCustomer,
   topupDeposit,
-  getCustomerFavoriteServices
+  getCustomerFavoriteServices,
+  getCustomerWallets
 } from '../controllers/customer.controller.js';
 
 const router = express.Router();
@@ -14,6 +15,7 @@ const router = express.Router();
 router.get('/', getCustomers);
 router.get('/churn', getCustomerChurn);
 router.get('/:id/favorite-services', getCustomerFavoriteServices);
+router.get('/:id/wallets', getCustomerWallets);
 router.get('/:id', getCustomerById);
 router.post('/', createCustomer);
 router.put('/:id', updateCustomer);

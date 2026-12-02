@@ -6,7 +6,7 @@ import { useNetworkRestored } from '../../hooks/useNetworkRestored.js';
 import HeaderNav from '../../components/HeaderNav';
 import { formatName, formatEmployeeName } from '../../utils/FormatName.js';
 import { getBankAccountForOutlet, OUTLET_BANK_ACCOUNTS } from '../../utils/bankAccounts.js';
-import { resolvePaymentMethodString } from '../../components/CascadingPaymentSelector.jsx';
+import { resolvePaymentMethodString, isWalletPaymentMethod } from '../../components/CascadingPaymentSelector.jsx';
 import {
   ShoppingBag as IconBag,
   Users as IconUsers,
@@ -475,6 +475,22 @@ export default function TransactionPage() {
   // Layanan favorit pelanggan terpilih (dari riwayat nota). Belum ada riwayat = kotak tidak tampil.
   const [favoriteServiceIds, setFavoriteServiceIds] = useState([]);
   const selectedCustomerDbId = selectedCustomer?.dbId;
+
+  // Saldo per kategori (Member / Deposit / Kompensasi / Partnership / KOL) untuk metode Potong Saldo
+  const [customerWallets, setCustomerWallets] = useState(null);
+  useEffect(() => {
+    setCustomerWallets(null);
+    if (!selectedCustomerDbId) return undefined;
+    let cancelled = false;
+    axios.get(`/api/customers/${selectedCustomerDbId}/wallets`)
+      .then((r) => { if (!cancelled && r.data?.success) setCustomerWallets(r.data.data || null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedCustomerDbId]);
+  const paymentCustomer = useMemo(
+    () => (selectedCustomer && customerWallets ? { ...selectedCustomer, walletBalances: customerWallets } : selectedCustomer),
+    [selectedCustomer, customerWallets]
+  );
   useEffect(() => {
     setFavoriteServiceIds([]);
     if (!selectedCustomerDbId) return undefined;
@@ -841,7 +857,7 @@ export default function TransactionPage() {
     };
   }, [cartItems, isExpress, activePromo, autoPromos, selectedCustomer, mainCategory, paymentStatus]);
 
-  const isMemberBalanceMethod = mainCategory === 'Potong Saldo Member';
+  const isMemberBalanceMethod = isWalletPaymentMethod(mainCategory);
 
   useEffect(() => {
     if (paymentStatus === 'Lunas' && !isMemberBalanceMethod && !isOutstandingDropOff) {
@@ -1431,7 +1447,7 @@ export default function TransactionPage() {
         {currentStep === 4 && (
           <Payment
             setCurrentStep={setCurrentStep}
-            selectedCustomer={selectedCustomer}
+            selectedCustomer={paymentCustomer}
             formatName={formatName}
             renderTierBadge={renderTierBadge}
             activeOutletName={activeOutletName}

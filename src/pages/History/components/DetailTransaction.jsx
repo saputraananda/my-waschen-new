@@ -12,7 +12,7 @@ import { STATUS_STEPS, DEFAULT_WORK_STATUSES, getWorkPercentage, percentageTone,
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import { useShiftOptional } from '../../../context/ShiftContext.jsx';
 import { getBankAccountForOutlet, getAllBankAccounts, OUTLET_BANK_ACCOUNTS } from '../../../utils/bankAccounts.js';
-import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
@@ -433,7 +433,8 @@ export default function DetailTransaction() {
         setOrder((prev) => (prev ? {
           ...prev,
           memberBalance: freshBal,
-          customerBalance: freshBal
+          customerBalance: freshBal,
+          walletBalances: detail?.order?.wallet_balances || null
         } : prev));
       }
       if (methodsRes.data?.success) {
@@ -470,7 +471,7 @@ export default function DetailTransaction() {
       showToast('Sudah Lunas', 'Tidak ada sisa tagihan.', 'error');
       return;
     }
-    if (mainCategory !== 'Tunai' && mainCategory !== 'Potong Saldo Member' && !proofFile && !paymentProofOptional()) {
+    if (mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory) && !proofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.',
@@ -1561,9 +1562,9 @@ export default function DetailTransaction() {
                           </p>
                           <PaymentProofFields orderNo={cashProof.orderNo} file={proofFile} onFile={setProofFile} />
                         </div>
-                      ) : mainCategory === 'Potong Saldo Member' ? (
+                      ) : isWalletPaymentMethod(mainCategory) ? (
                         <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
-                          Potong saldo member: tidak perlu upload bukti pembayaran.
+                          {mainCategory}: tidak perlu upload bukti pembayaran.
                         </p>
                       ) : mainCategory === 'Tunai' ? (
                         <p className="text-[11px] font-bold text-slate-500 leading-relaxed">

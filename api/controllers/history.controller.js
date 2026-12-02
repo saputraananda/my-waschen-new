@@ -4,6 +4,7 @@ import { getEmployeeNames, fillFallbackNames } from '../utils/employeeName.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
+import { getWalletBalances } from '../utils/wallet.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
 import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
 import {
@@ -67,7 +68,11 @@ export const getPaymentLogs = async (req, res) => {
       data: {
         order: {
           ...order,
-          settled_by_name: settledByName
+          settled_by_name: settledByName,
+          // Saldo per kategori (Member/Deposit/Kompensasi/Partnership/KOL) untuk pilihan Potong Saldo
+          wallet_balances: order.customer_id
+            ? (await getWalletBalances(myWaschenPool, [order.customer_id])).get(Number(order.customer_id)) || null
+            : null
         },
         logs,
         remaining,

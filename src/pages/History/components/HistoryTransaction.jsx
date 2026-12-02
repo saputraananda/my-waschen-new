@@ -32,7 +32,7 @@ import {
   LayoutList,
   LayoutGrid
 } from 'lucide-react';
-import CascadingPaymentSelector, { resolvePaymentMethodString } from '../../../components/CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
@@ -334,6 +334,7 @@ export default function HistoryTransaction({
           ...prev,
           memberBalance: freshBal,
           customerBalance: freshBal,
+          walletBalances: detail?.order?.wallet_balances || null,
           grandTotal: detail?.grandTotal ?? prev.grandTotal,
           paidAmount: detail?.paidAmount ?? prev.paidAmount,
           paymentStatus: detail?.order?.payment_status || prev.paymentStatus
@@ -360,7 +361,7 @@ export default function HistoryTransaction({
       showAlert({ title: 'Sudah Lunas', message: 'Nota ini sudah lunas.', type: 'error' });
       return;
     }
-    if (mainCategory !== 'Tunai' && mainCategory !== 'Potong Saldo Member' && !proofFile && !paymentProofOptional()) {
+    if (mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory) && !proofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.',
@@ -1568,9 +1569,9 @@ export default function HistoryTransaction({
                           </p>
                           <PaymentProofFields orderNo={cashProof.orderNo} file={proofFile} onFile={setProofFile} />
                         </div>
-                      ) : mainCategory === 'Potong Saldo Member' ? (
+                      ) : isWalletPaymentMethod(mainCategory) ? (
                         <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
-                          Potong saldo member: tidak perlu upload bukti pembayaran.
+                          {mainCategory}: tidak perlu upload bukti pembayaran.
                         </p>
                       ) : mainCategory === 'Tunai' ? (
                         <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
