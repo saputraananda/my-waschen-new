@@ -22,6 +22,9 @@ export const mapCashLogFromApi = (p) => ({
   type: p.type,
   category: p.category,
   amount: parseFloat(p.amount) || 0,
+  // Uang Keluar: qty × harga satuan = amount (data lama: qty 1)
+  qty: parseFloat(p.qty ?? 1) || 1,
+  unitPrice: p.unit_price != null ? parseFloat(p.unit_price) || 0 : (parseFloat(p.amount) || 0),
   desc: p.description || 'Pencatatan kas',
   status: p.status || 'Disetujui',
   isPettyCash: Number(p.is_petty_cash ?? p.isPettyCash ?? 1) !== 0,

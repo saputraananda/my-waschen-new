@@ -7,6 +7,13 @@ import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import ImageLightbox from '../../../components/ImageLightbox.jsx';
 import { formatEmployeeName } from '../../../utils/FormatName.js';
 
+/** "3 × Rp 23.000" untuk Uang Keluar dengan qty ≠ 1 (kosong untuk qty 1 / Uang Masuk). */
+export function qtyBreakdown(log) {
+  const q = Number(log?.qty) || 1;
+  if (log?.type !== 'Keluar' || q === 1) return '';
+  return `${String(q).replace('.', ',')} × Rp ${Number(log.unitPrice || 0).toLocaleString('id-ID')}`;
+}
+
 const STATUS_STYLE = {
   Pengajuan: 'bg-amber-100 text-amber-800',
   Disetujui: 'bg-emerald-100 text-emerald-800',
@@ -108,6 +115,9 @@ function PettyCashDetailModal({ log, isApprover, reviewing, onReview, onClose })
             <p className={`mt-0.5 text-xl font-black ${isOut ? 'text-rose-600' : 'text-emerald-600'}`}>
               {isOut ? '−' : '+'} {formatRp(log.amount)}
             </p>
+            {qtyBreakdown(log) && (
+              <p className="text-[11px] font-bold text-slate-500 tabular-nums">{qtyBreakdown(log)}</p>
+            )}
           </div>
           <button
             type="button"
@@ -283,7 +293,7 @@ export default function DashboardPettyCash({
         <div className="min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3.5 sm:p-5 shadow-xs">
           <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
             <span className="h-5 w-5 rounded-md bg-emerald-50 text-emerald-600 grid place-items-center shrink-0"><ArrowDownLeft className="h-3.5 w-3.5" /></span>
-            Kas Masuk<span className="hidden sm:inline">&nbsp;(Disetujui)</span>
+            Uang Masuk<span className="hidden sm:inline">&nbsp;(Disetujui)</span>
           </span>
           <span className="text-base sm:text-lg font-black text-emerald-700 block mt-1.5 truncate tabular-nums">+ Rp {totalCashIn.toLocaleString('id-ID')}</span>
           {periodLabel && <span className="hidden sm:block text-[10px] text-slate-400 mt-1 font-semibold">{periodLabel}</span>}
@@ -436,6 +446,9 @@ export default function DashboardPettyCash({
                         </td>
                         <td className={`py-3.5 px-3 text-right text-sm font-black tabular-nums whitespace-nowrap ${isOut ? 'text-rose-600' : 'text-emerald-600'} ${rejected ? 'opacity-50' : ''}`}>
                           {isOut ? '−' : '+'} {formatRp(log.amount)}
+                          {qtyBreakdown(log) && (
+                            <span className="block text-[10px] font-bold text-slate-400">{qtyBreakdown(log)}</span>
+                          )}
                         </td>
                         <td className="py-3.5 pr-4 text-right">
                           <ChevronRight className="inline h-4 w-4 text-slate-300 group-hover:text-[#5f1340]" />
@@ -480,8 +493,13 @@ export default function DashboardPettyCash({
                             <p className="mt-0.5 text-[11px] font-medium text-slate-500 line-clamp-2">{log.desc}</p>
                           )}
                         </div>
-                        <span className={`shrink-0 text-base font-black tabular-nums whitespace-nowrap ${isOut ? 'text-rose-600' : 'text-emerald-600'} ${rejected ? 'line-through' : ''}`}>
-                          {isOut ? '−' : '+'} {formatRp(log.amount)}
+                        <span className="shrink-0 text-right">
+                          <span className={`block text-base font-black tabular-nums whitespace-nowrap ${isOut ? 'text-rose-600' : 'text-emerald-600'} ${rejected ? 'line-through' : ''}`}>
+                            {isOut ? '−' : '+'} {formatRp(log.amount)}
+                          </span>
+                          {qtyBreakdown(log) && (
+                            <span className="block text-[10px] font-bold text-slate-400 tabular-nums">{qtyBreakdown(log)}</span>
+                          )}
                         </span>
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-dashed border-[#e0e0e0] flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-400">

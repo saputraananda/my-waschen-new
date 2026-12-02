@@ -95,6 +95,30 @@ async function getApprovedBalance(outletId, connection = myWaschenPool) {
   return (await getDrawerSummary(outletId, connection)).approvedBalance;
 }
 
+/** Angka dari input kasir: "1,5" / "1.5" / 3 → number (NaN bila tidak valid). */
+function parseQty(v) {
+  if (v === undefined || v === null || v === '') return NaN;
+  return Number(String(v).trim().replace(',', '.'));
+}
+
+/**
+ * Harga petty cash. Uang Keluar dengan harga satuan: total = round(qty × harga satuan).
+ * Uang Masuk / klien lama (hanya amount): qty 1, harga satuan = nominal.
+ */
+export function resolvePettyPricing({ type, amount, qty, unitPrice }) {
+  const hasUnit = unitPrice !== undefined && unitPrice !== null && String(unitPrice) !== '';
+  if (type === 'Keluar' && hasUnit) {
+    const q = parseQty(qty ?? 1);
+    const u = parseFloat(unitPrice);
+    if (!Number.isFinite(q) || q <= 0) return { error: 'Qty harus lebih dari 0' };
+    if (!Number.isFinite(u) || u <= 0) return { error: 'Harga satuan harus diisi dengan benar' };
+    const qty2 = Math.round(q * 100) / 100;
+    return { qty: qty2, unitPrice: u, amount: Math.round(qty2 * u) };
+  }
+  const a = parseFloat(amount);
+  return { qty: 1, unitPrice: Number.isFinite(a) ? a : null, amount: a };
+}
+
 /**
  * GET /api/petty-cash
  */
@@ -219,6 +243,8 @@ export const addPettyCashEntry = async (req, res) => {
       type,
       category,
       amount,
+      qty,
+      unitPrice,
       description,
       receiptPhotoUrl,
       isPettyCash,
@@ -231,7 +257,14 @@ export const addPettyCashEntry = async (req, res) => {
       evidenceUrl = buildUploadPublicUrl(`${PETTY_CASH_EVIDENCE_SUBDIR}/${filename}`);
     }
 
-    const numAmount = parseFloat(amount);
+    // Uang Keluar: harga satuan × qty (qty boleh koma, mis. 1,5 liter) → total = amount.
+    // Uang Masuk: nominal saja (qty 1).
+    const pricing = resolvePettyPricing({ type, amount, qty, unitPrice });
+    const numAmount = pricing.amount;
+    if (pricing.error) {
+      if (req.file?.path) await safeUnlinkAbsPath(req.file.path);
+      return res.status(400).json({ success: false, message: pricing.error });
+    }
     if (!type || !description || isNaN(numAmount) || numAmount <= 0) {
       if (req.file?.path) await safeUnlinkAbsPath(req.file.path);
       return res.status(400).json({
@@ -262,8 +295,8 @@ export const addPettyCashEntry = async (req, res) => {
 
     const [result] = await myWaschenPool.query(
       `INSERT INTO tr_petty_cash 
-       (outlet_id, shift_id, cashier_employee_id, type, category, is_petty_cash, amount, balance_before, balance_after, description, receipt_photo_url, status, transaction_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? IS NULL, NOW(), TIMESTAMP(?, CURTIME())))`,
+       (outlet_id, shift_id, cashier_employee_id, type, category, is_petty_cash, amount, qty, unit_price, balance_before, balance_after, description, receipt_photo_url, status, transaction_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? IS NULL, NOW(), TIMESTAMP(?, CURTIME())))`,
       [
         resolvedOutletId,
         resolvedShiftId,
@@ -273,6 +306,8 @@ export const addPettyCashEntry = async (req, res) => {
         category || 'Biaya Operasional',
         isPetty,
         numAmount,
+        pricing.qty,
+        pricing.unitPrice,
         balanceSnapshot,
         balanceSnapshot,
         description.trim(),

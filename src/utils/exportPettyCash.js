@@ -23,7 +23,7 @@ export async function exportPettyCashToExcel({ logs, outletName, periodLabel, fi
 
   const header = ws.addRow([
     'Tanggal', 'Jam', 'Jenis', 'Kategori', 'Sumber / Asal Dana', 'Keterangan',
-    'Pengaju', 'Status', 'Ditinjau oleh', 'Alasan Ditolak', 'Uang Masuk', 'Uang Keluar'
+    'Pengaju', 'Status', 'Ditinjau oleh', 'Alasan Ditolak', 'Qty', 'Harga Satuan', 'Uang Masuk', 'Uang Keluar'
   ]);
   header.eachCell((c) => { c.fill = HEADER_FILL; c.font = HEADER_FONT; });
 
@@ -41,11 +41,14 @@ export async function exportPettyCashToExcel({ logs, outletName, periodLabel, fi
       l.status || 'Pengajuan',
       l.reviewerName ? formatEmployeeName(l.reviewerName) : '',
       l.rejectedReason || '',
+      isOut ? Number(l.qty) || 1 : null,
+      isOut ? Number(l.unitPrice ?? l.amount) || 0 : null,
       isOut ? null : Number(l.amount) || 0,
       isOut ? Number(l.amount) || 0 : null
     ]);
-    row.getCell(11).numFmt = RUPIAH_FMT;
     row.getCell(12).numFmt = RUPIAH_FMT;
+    row.getCell(13).numFmt = RUPIAH_FMT;
+    row.getCell(14).numFmt = RUPIAH_FMT;
     if (l.status === 'Ditolak') row.font = { color: { argb: 'FF94A3B8' }, strike: true };
   });
   const last = ws.rowCount;
@@ -53,12 +56,12 @@ export async function exportPettyCashToExcel({ logs, outletName, periodLabel, fi
   const sumIf = (col) => (logs.length
     ? { formula: `SUMIFS(${col}${first}:${col}${last},H${first}:H${last},"Disetujui")` }
     : 0);
-  const total = ws.addRow(['', '', '', '', '', '', '', '', '', 'TOTAL DISETUJUI', sumIf('K'), sumIf('L')]);
+  const total = ws.addRow(['', '', '', '', '', '', '', '', '', 'TOTAL DISETUJUI', '', '', sumIf('M'), sumIf('N')]);
   total.font = { bold: true };
-  total.getCell(11).numFmt = RUPIAH_FMT;
-  total.getCell(12).numFmt = RUPIAH_FMT;
+  total.getCell(13).numFmt = RUPIAH_FMT;
+  total.getCell(14).numFmt = RUPIAH_FMT;
 
-  [12, 7, 13, 28, 16, 36, 22, 12, 20, 24, 15, 15].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+  [12, 7, 13, 28, 16, 36, 22, 12, 20, 24, 7, 15, 15, 15].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

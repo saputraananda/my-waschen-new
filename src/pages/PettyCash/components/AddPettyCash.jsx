@@ -4,8 +4,6 @@ import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
 import { formatEmployeeName } from '../../../utils/FormatName.js';
 import { RotateCcw, Save, Paperclip, X } from 'lucide-react';
 
-const AMOUNT_PRESETS = [25000, 50000, 100000, 200000, 500000];
-
 /** Tanggal hari ini (zona waktu perangkat) dalam format YYYY-MM-DD untuk <input type="date">. */
 const todayStr = () => {
   const d = new Date();
@@ -16,6 +14,9 @@ const getDefaultForm = (categoryId = '') => ({
   type: 'Keluar',
   categoryId,
   amount: '',
+  // Uang Keluar: harga satuan × qty = total
+  unitPrice: '',
+  qty: '1',
   desc: '',
   isPettyCash: true,
   transactionDate: todayStr()
@@ -34,7 +35,14 @@ export default function AddPettyCash({
   const [evidencePreview, setEvidencePreview] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const numAmount = parseRupiah(logForm.amount);
+  const isKeluar = logForm.type !== 'Masuk';
+  // Qty: bilangan bulat, boleh koma (mis. 1,5 liter)
+  const qtyNum = Number(String(logForm.qty || '').replace(',', '.'));
+  const unitPriceNum = parseRupiah(logForm.unitPrice);
+  const qtyValid = Number.isFinite(qtyNum) && qtyNum > 0;
+  const numAmount = isKeluar
+    ? (qtyValid && unitPriceNum > 0 ? Math.round(Math.round(qtyNum * 100) / 100 * unitPriceNum) : 0)
+    : parseRupiah(logForm.amount);
   const selectedCategory = categories.find(c => String(c.id) === String(logForm.categoryId));
 
   useEffect(() => {
@@ -92,7 +100,15 @@ export default function AddPettyCash({
       showToast('Kategori Belum Dipilih', 'Pilih kategori pengeluaran.', 'error');
       return;
     }
-    if (!logForm.amount || numAmount <= 0) {
+    if (isKeluar && (!unitPriceNum || unitPriceNum <= 0)) {
+      showToast('Harga Satuan Belum Diisi', 'Isi harga satuan dengan benar.', 'error');
+      return;
+    }
+    if (isKeluar && !qtyValid) {
+      showToast('Qty Tidak Valid', 'Qty harus lebih dari 0 (boleh koma, mis. 1,5).', 'error');
+      return;
+    }
+    if (numAmount <= 0) {
       showToast('Nominal Tidak Valid', 'Nominal harus diisi dengan benar!', 'error');
       return;
     }
@@ -111,6 +127,10 @@ export default function AddPettyCash({
       fd.append('type', logForm.type);
       fd.append('category', isKasMasuk ? 'Kas Masuk' : (selectedCategory?.label || selectedCategory?.name || ''));
       fd.append('amount', String(numAmount));
+      if (isKeluar) {
+        fd.append('unitPrice', String(unitPriceNum));
+        fd.append('qty', String(Math.round(qtyNum * 100) / 100));
+      }
       fd.append('description', logForm.desc || 'Pengajuan kas outlet');
       fd.append('isPettyCash', logForm.isPettyCash ? '1' : '0');
       fd.append('transactionDate', logForm.transactionDate || todayStr());
@@ -181,7 +201,7 @@ export default function AddPettyCash({
                     : 'border-[#e0e0e0] bg-white text-slate-500 hover:border-rose-200'
                 }`}
               >
-                Kas Keluar
+                Uang Keluar
               </button>
               <button
                 type="button"
@@ -192,7 +212,7 @@ export default function AddPettyCash({
                     : 'border-[#e0e0e0] bg-white text-slate-500 hover:border-emerald-200'
                 }`}
               >
-                Kas Masuk
+                Uang Masuk
               </button>
             </div>
           </div>
@@ -263,31 +283,61 @@ export default function AddPettyCash({
           )}
 
           <div className="p-5 border border-[#e0e0e0] rounded-2xl bg-[#f8f8f8]/50 flex flex-col gap-4">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">{4 - (isKasMasuk ? 1 : 0)}. Nominal</span>
-            <input
-              type="text"
-              required
-              placeholder="Contoh : 25.000"
-              value={logForm.amount}
-              onChange={(e) => setLogForm({ ...logForm, amount: formatRupiah(e.target.value) })}
-              className="w-full px-4 py-3 border border-[#e0e0e0] rounded-xl bg-white font-black text-lg text-[#5f1340] outline-none focus:border-[#5f1340] focus:ring-1 focus:ring-[#5f1340]"
-            />
-            <div className="flex flex-wrap gap-2">
-              {AMOUNT_PRESETS.map(amt => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setLogForm({ ...logForm, amount: formatRupiah(String(amt)) })}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer ${
-                    numAmount === amt
-                      ? 'bg-[#5f1340] text-white'
-                      : 'bg-white border border-[#e0e0e0] text-slate-600 hover:border-[#5f1340]/40'
-                  }`}
-                >
-                  Rp {(amt / 1000).toLocaleString('id-ID')}k
-                </button>
-              ))}
-            </div>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">
+              {4 - (isKasMasuk ? 1 : 0)}. {isKeluar ? 'Harga & Qty' : 'Nominal'}
+            </span>
+            {isKeluar ? (
+              <>
+                <div className="grid grid-cols-[1fr_96px] gap-2">
+                  <label className="min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 block mb-1">Harga Satuan</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      placeholder="Contoh : 23.000"
+                      value={logForm.unitPrice}
+                      onChange={(e) => setLogForm({ ...logForm, unitPrice: formatRupiah(e.target.value) })}
+                      className="w-full px-4 py-3 border border-[#e0e0e0] rounded-xl bg-white font-black text-lg text-[#5f1340] outline-none focus:border-[#5f1340] focus:ring-1 focus:ring-[#5f1340]"
+                    />
+                  </label>
+                  <label className="min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 block mb-1">Qty</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      placeholder="1"
+                      value={logForm.qty}
+                      onChange={(e) => setLogForm({ ...logForm, qty: e.target.value.replace(/[^0-9.,]/g, '').slice(0, 7) })}
+                      className="w-full px-3 py-3 border border-[#e0e0e0] rounded-xl bg-white font-black text-lg text-[#5f1340] text-center outline-none focus:border-[#5f1340] focus:ring-1 focus:ring-[#5f1340]"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#5f1340]/15 bg-white px-4 py-3">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Harga Total</span>
+                    <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                      {qtyValid ? String(Math.round(qtyNum * 100) / 100).replace('.', ',') : '–'} × Rp {unitPriceNum ? unitPriceNum.toLocaleString('id-ID') : '0'}
+                    </span>
+                  </div>
+                  <span className="text-xl font-black text-[#5f1340] tabular-nums whitespace-nowrap">
+                    Rp {numAmount.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <input
+                  type="text"
+                  required
+                  placeholder="Contoh : 25.000"
+                  value={logForm.amount}
+                  onChange={(e) => setLogForm({ ...logForm, amount: formatRupiah(e.target.value) })}
+                  className="w-full px-4 py-3 border border-[#e0e0e0] rounded-xl bg-white font-black text-lg text-[#5f1340] outline-none focus:border-[#5f1340] focus:ring-1 focus:ring-[#5f1340]"
+                />
+              </>
+            )}
           </div>
         </div>
 

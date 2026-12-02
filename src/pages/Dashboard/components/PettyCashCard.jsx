@@ -32,7 +32,7 @@ export default function PettyCashCard({
               <span className="font-extrabold text-white mt-0.5 block">Rp {initialPettyCashFloat.toLocaleString('id-ID')}</span>
             </div>
             <div>
-              <span className="block text-pink-200/70 text-[8px] tracking-wider">Total Kas Keluar:</span>
+              <span className="block text-pink-200/70 text-[8px] tracking-wider">Total Uang Keluar:</span>
               <span className="font-extrabold text-white mt-0.5 block">Rp {totalCashOut.toLocaleString('id-ID')}</span>
             </div>
           </div>
