@@ -74,7 +74,14 @@ function pageWindow(current, total, siblings = 1) {
   return out;
 }
 
-const renderMembershipBadge = (tier) => {
+const renderMembershipBadge = (tier, depositCategory) => {
+  if (tier === 'Deposit') {
+    return (
+      <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 font-extrabold text-[10px] px-3 py-1 rounded-full shadow-2xs uppercase tracking-wider whitespace-nowrap">
+        <span>Deposit{depositCategory && depositCategory !== 'Deposit' ? ` · ${depositCategory}` : ''}</span>
+      </span>
+    );
+  }
   if (!tier || tier === '-' || tier === 'Tidak' || tier === 'None') {
     return <span className="text-slate-400 font-bold">-</span>;
   }
@@ -133,6 +140,8 @@ export default function ListMember({
   const { showPrompt } = useAppDialog();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTierFilter, setSelectedTierFilter] = useState('Semua');
+  // Jenis: Semua / Member / Deposit (pelanggan deposit = punya saldo tapi bukan member)
+  const [kindFilter, setKindFilter] = useState('Semua');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState(activeOutletName || 'Semua');
   const [membershipPackages, setMembershipPackages] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
@@ -167,7 +176,8 @@ export default function ListMember({
     ])
       .then(([pkgRes, payRes]) => {
         if (pkgRes.data?.success && Array.isArray(pkgRes.data.data)) {
-          const pkgs = pkgRes.data.data;
+          // Paket Deposit (Kompensasi/Partnership/Deposit) tanpa tier → bukan paket member (top up / filter tier)
+          const pkgs = pkgRes.data.data.filter((p) => p.package_kind !== 'Deposit' && p.tier);
           setMembershipPackages(pkgs);
           if (pkgs[0]) setSelectedPackageId(pkgs[0].id);
         }
@@ -301,19 +311,23 @@ export default function ListMember({
     }
   };
 
-  const filteredMembers = members.filter(m => {
+  const matchesBranch = (m) => selectedBranchFilter === 'Semua' ||
+    m.homeBranch === selectedBranchFilter ||
+    (m.homeBranch && selectedBranchFilter && (
+      m.homeBranch.toLowerCase().includes(selectedBranchFilter.toLowerCase()) ||
+      selectedBranchFilter.toLowerCase().includes(m.homeBranch.toLowerCase())
+    ));
+  // Member di outlet terpilih (filter outlet bawah; ikut berganti saat outlet header diganti)
+  const branchMembers = members.filter((m) => matchesBranch(m)
+    && (kindFilter === 'Semua' || (kindFilter === 'Deposit' ? m.kind === 'deposit' : m.kind !== 'deposit')));
+
+  const filteredMembers = branchMembers.filter(m => {
     const q = searchQuery.toLowerCase();
     const matchesSearch = m.name.toLowerCase().includes(q) ||
       m.phone.includes(q) ||
       (m.cardNumber && m.cardNumber.toLowerCase().includes(q));
-    const matchesTier = selectedTierFilter === 'Semua' || m.membershipTier === selectedTierFilter || m.tier === selectedTierFilter;
-    const matchesBranch = selectedBranchFilter === 'Semua' ||
-      m.homeBranch === selectedBranchFilter ||
-      (m.homeBranch && selectedBranchFilter && (
-        m.homeBranch.toLowerCase().includes(selectedBranchFilter.toLowerCase()) ||
-        selectedBranchFilter.toLowerCase().includes(m.homeBranch.toLowerCase())
-      ));
-    return matchesSearch && matchesTier && matchesBranch;
+    const matchesTier = kindFilter === 'Deposit' || selectedTierFilter === 'Semua' || m.membershipTier === selectedTierFilter || m.tier === selectedTierFilter;
+    return matchesSearch && matchesTier;
   });
 
   const totalMemberPages = Math.max(1, Math.ceil(filteredMembers.length / PAGE_SIZE));
@@ -326,22 +340,24 @@ export default function ListMember({
   // Reset page when filters change
   useEffect(() => {
     setMemberPage(1);
-  }, [searchQuery, selectedTierFilter, selectedBranchFilter]);
+  }, [searchQuery, selectedTierFilter, selectedBranchFilter, kindFilter]);
 
-  const totalMemberCount = members.length;
-  const totalBalanceFloating = members.reduce((sum, m) => sum + m.balance, 0);
-  const diamondCount = members.filter(m => m.membershipTier === 'Diamond' || m.tier === 'Diamond').length;
-  const goldCount = members.filter(m => m.membershipTier === 'Gold' || m.tier === 'Gold').length;
-  const totalTopUpAll = members.reduce((sum, m) => sum + m.totalTopUp, 0);
+  // Kartu ringkasan mengikuti filter outlet
+  const totalMemberCount = branchMembers.length;
+  const totalBalanceFloating = branchMembers.reduce((sum, m) => sum + m.balance, 0);
+  const diamondCount = branchMembers.filter(m => m.membershipTier === 'Diamond' || m.tier === 'Diamond').length;
+  const goldCount = branchMembers.filter(m => m.membershipTier === 'Gold' || m.tier === 'Gold').length;
+  const totalTopUpAll = branchMembers.reduce((sum, m) => sum + m.totalTopUp, 0);
+  const branchLabel = selectedBranchFilter === 'Semua' ? 'Semua outlet' : String(selectedBranchFilter).replace(/^Waschen Laundry\s+/i, '');
 
   return (
     <>
       {/* Metrics Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-gradient-to-tr from-[#420a2c] to-[#5f1340] text-white rounded-2xl p-4 sm:p-5 shadow-md flex flex-col justify-between">
-          <span className="text-[10px] uppercase font-bold tracking-widest text-rose-200 block">Total Saldo Member</span>
+          <span className="text-[10px] uppercase font-bold tracking-widest text-rose-200 block">{kindFilter === 'Deposit' ? 'Total Saldo Deposit' : 'Total Saldo Member'}</span>
           <span className="text-xl sm:text-2xl font-black block mt-2 text-amber-300">Rp {totalBalanceFloating.toLocaleString('id-ID')}</span>
-          <span className="text-[10px] text-rose-100/80 block mt-2 font-medium">Saldo Mengendap di Kartu</span>
+          <span className="text-[10px] text-rose-100/80 block mt-2 font-medium">Saldo Mengendap di Kartu · {branchLabel}</span>
         </div>
 
         <div className="bg-white border border-[#e0e0e0] rounded-2xl p-4 sm:p-5 shadow-xs flex items-center gap-4">
@@ -349,9 +365,9 @@ export default function ListMember({
             <Users className="h-6 w-6" />
           </div>
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Member Terdaftar</span>
-            <span className="text-lg font-black text-[#313030] block mt-0.5">{totalMemberCount} Member</span>
-            <span className="text-[10px] text-slate-400 font-medium">Kartu RFID / ID Aktif</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{kindFilter === 'Deposit' ? 'Pelanggan Deposit' : kindFilter === 'Semua' ? 'Member & Deposit' : 'Member Terdaftar'}</span>
+            <span className="text-lg font-black text-[#313030] block mt-0.5">{totalMemberCount} {kindFilter === 'Member' ? 'Member' : 'Orang'}</span>
+            <span className="text-[10px] text-slate-400 font-medium">{branchLabel}</span>
           </div>
         </div>
 
@@ -371,7 +387,7 @@ export default function ListMember({
             <ArrowUpRight className="h-6 w-6" />
           </div>
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Top-Up Masuk</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{kindFilter === 'Deposit' ? 'Total Deposit Masuk' : 'Total Top-Up Masuk'}</span>
             <span className="text-lg font-black text-emerald-700 block mt-0.5">Rp {totalTopUpAll.toLocaleString('id-ID')}</span>
             <span className="text-[10px] text-emerald-600 font-bold">Akumulasi Deposit</span>
           </div>
@@ -380,8 +396,8 @@ export default function ListMember({
 
       {/* Filter & Search + Table */}
       <div className="bg-white border border-[#e0e0e0] rounded-3xl p-5 shadow-xs flex flex-col gap-4">
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-center">
-          <div className="relative xl:col-span-5 flex items-center min-w-0">
+        <div className="grid grid-cols-2 xl:grid-cols-12 gap-3 items-center">
+          <div className="relative col-span-2 xl:col-span-4 flex items-center min-w-0">
             <Search className="absolute left-3.5 h-4 w-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
@@ -392,7 +408,7 @@ export default function ListMember({
             />
           </div>
 
-          <div className="xl:col-span-4 min-w-0">
+          <div className="col-span-2 xl:col-span-4 min-w-0">
             <select
               value={selectedBranchFilter}
               onChange={(e) => setSelectedBranchFilter(e.target.value)}
@@ -405,21 +421,32 @@ export default function ListMember({
             </select>
           </div>
 
-          <div className="xl:col-span-3 flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
-            {['Semua', ...membershipPackages.map(p => p.tier)].filter((v, i, a) => a.indexOf(v) === i).map(t => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSelectedTierFilter(t)}
-                className={`flex-1 h-10 px-2 rounded-xl text-[11px] font-black transition-all cursor-pointer whitespace-nowrap ${
-                  selectedTierFilter === t
-                    ? 'bg-[#5f1340] text-white shadow-xs'
-                    : 'bg-[#f8f8f8] text-slate-600 border border-[#e0e0e0] hover:bg-slate-100'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+          <div className="xl:col-span-2 min-w-0">
+            <select
+              aria-label="Jenis pelanggan"
+              value={kindFilter}
+              onChange={(e) => { setKindFilter(e.target.value); if (e.target.value === 'Deposit') setSelectedTierFilter('Semua'); }}
+              className="w-full h-10 pl-3 pr-8 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl text-xs font-semibold text-[#313030] outline-none focus:bg-white focus:border-[#5f1340] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <option value="Semua">Member & Deposit</option>
+              <option value="Member">Member saja</option>
+              <option value="Deposit">Deposit saja</option>
+            </select>
+          </div>
+
+          <div className="xl:col-span-2 min-w-0">
+            <select
+              aria-label="Tier member"
+              value={kindFilter === 'Deposit' ? 'Semua' : selectedTierFilter}
+              onChange={(e) => setSelectedTierFilter(e.target.value)}
+              disabled={kindFilter === 'Deposit'}
+              className="w-full h-10 pl-3 pr-8 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl text-xs font-semibold text-[#313030] outline-none focus:bg-white focus:border-[#5f1340] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <option value="Semua">{kindFilter === 'Deposit' ? 'Tanpa tier' : 'Semua Tier'}</option>
+              {membershipPackages.map((p) => p.tier).filter((v, i, a) => v && a.indexOf(v) === i).map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -443,7 +470,7 @@ export default function ListMember({
                           )}
                         </div>
                       </div>
-                      <div className="shrink-0">{renderMembershipBadge(m.membershipTier || m.tier)}</div>
+                      <div className="shrink-0">{renderMembershipBadge(m.membershipTier || m.tier, m.depositCategory)}</div>
                     </div>
 
                     <div className="flex flex-col gap-1 min-w-0 text-xs">
@@ -565,7 +592,7 @@ export default function ListMember({
                       <span className="text-[10px] text-slate-400">Terdaftar: {m.registeredAt}</span>
                     </td>
                     <td className="py-3.5 px-4 text-center">
-                      {renderMembershipBadge(m.membershipTier || m.tier)}
+                      {renderMembershipBadge(m.membershipTier || m.tier, m.depositCategory)}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <span className="font-black text-sm text-emerald-700 block">
@@ -697,7 +724,7 @@ export default function ListMember({
                 </div>
                 <div className="text-right">
                   <span className="text-lg font-black text-[#5f1340] block">Rp {selectedMember.balance.toLocaleString('id-ID')}</span>
-                  {renderMembershipBadge(selectedMember.membershipTier || selectedMember.tier)}
+                  {renderMembershipBadge(selectedMember.membershipTier || selectedMember.tier, selectedMember.depositCategory)}
                 </div>
               </div>
 
@@ -907,7 +934,7 @@ export default function ListMember({
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Saldo Aktif Saat Ini</span>
                   <span className="text-base font-black text-[#5f1340]">Rp {selectedMember.balance.toLocaleString('id-ID')}</span>
                 </div>
-                {renderMembershipBadge(selectedMember.membershipTier || selectedMember.tier)}
+                {renderMembershipBadge(selectedMember.membershipTier || selectedMember.tier, selectedMember.depositCategory)}
               </div>
 
               <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">

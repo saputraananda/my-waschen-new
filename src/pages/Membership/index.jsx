@@ -5,14 +5,45 @@ import { useNetworkRestored } from '../../hooks/useNetworkRestored.js';
 import HeaderNav from '../../components/HeaderNav';
 import ListMember from './components/ListMember';
 import AddMember from './components/AddMember';
+import DepositRequest from './components/DepositRequest';
 import { useAppDialog } from '../../context/AppDialogContext.jsx';
 import {
   CreditCard,
   Users,
-  Plus
+  Plus,
+  Wallet
 } from 'lucide-react';
 
-export const mapMemberFromApi = (c) => {
+export const mapMemberFromApi = (c, kind = 'member') => {
+  // Pelanggan deposit (bukan member): tanpa tier & masa berlaku
+  if (kind === 'deposit') {
+    const totalIn = parseFloat(c.deposit_total_in) || 0;
+    const bal = parseFloat(c.deposit_balance) || 0;
+    return {
+      id: c.customer_code || `CUS-${c.id}`,
+      cardNumber: c.customer_code || `CUS-${c.id}`,
+      dbId: c.id,
+      kind: 'deposit',
+      name: c.name,
+      phone: c.phone,
+      street: c.address || '',
+      block: c.block || '',
+      houseNumber: c.house_number || '',
+      homeBranch: c.home_branch || '',
+      spendingTier: c.tier || 'Reguler',
+      tier: 'Deposit',
+      membershipTier: null,
+      depositCategory: c.deposit_category || 'Saldo lama',
+      balance: bal,
+      totalTopUp: totalIn,
+      totalUsage: Math.max(0, totalIn - bal),
+      registeredAt: c.deposit_last_at
+        ? new Date(c.deposit_last_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+        : '-',
+      expiryDate: 'Tanpa batas',
+      status: 'Deposit'
+    };
+  }
   const expiry = c.membership_end_date
     ? new Date(c.membership_end_date)
     : (() => {
@@ -41,7 +72,8 @@ export const mapMemberFromApi = (c) => {
       ? new Date(c.membership_start_date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
       : new Date(c.created_at || Date.now()).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }),
     expiryDate: expiry.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }),
-    status: c.membership_status === 'Active' ? 'Aktif' : (c.membership_status || 'Aktif')
+    status: c.membership_status === 'Active' ? 'Aktif' : (c.membership_status || 'Aktif'),
+    kind: 'member'
   };
 };
 
@@ -64,6 +96,8 @@ export default function Membership() {
     const params = new URLSearchParams(location.search);
     if (params.get('tab') === 'add' || location.state?.tab === 'add') {
       setActiveTab('add');
+    } else if (params.get('tab') === 'deposit' || location.state?.tab === 'deposit') {
+      setActiveTab('deposit');
     }
   }, [location]);
 
@@ -100,9 +134,16 @@ export default function Membership() {
 
   const fetchMembers = async () => {
     try {
-      const res = await axios.get('/api/customers', { params: { has_membership: '1' } });
+      // Member + pelanggan deposit (bukan member) — dipisah lewat filter Member / Deposit
+      const [res, dep] = await Promise.all([
+        axios.get('/api/customers', { params: { has_membership: '1' } }),
+        axios.get('/api/customers', { params: { deposit_only: '1' } }).catch(() => null)
+      ]);
       if (res.data && res.data.success) {
-        setMembers((res.data.data || []).map(mapMemberFromApi));
+        setMembers([
+          ...(res.data.data || []).map((c) => mapMemberFromApi(c, 'member')),
+          ...((dep?.data?.success && dep.data.data) || []).map((c) => mapMemberFromApi(c, 'deposit'))
+        ]);
       }
     } catch (err) {
       console.error('Gagal mengambil data member:', err);
@@ -135,37 +176,30 @@ export default function Membership() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 bg-[#f8f8f8] border border-[#e0e0e0] p-1.5 rounded-2xl w-full xl:w-auto min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                scrollToTop();
-                setActiveTab('catalog');
-              }}
-              className={`flex-1 xl:flex-none min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                activeTab === 'catalog'
-                  ? 'bg-[#5f1340] text-white shadow-xs'
-                  : 'text-slate-500 hover:text-[#313030]'
-              }`}
-            >
-              <Users className="h-4 w-4 shrink-0" />
-              <span className="truncate">Daftar Member</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                scrollToTop();
-                setActiveTab('add');
-              }}
-              className={`flex-1 xl:flex-none min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                activeTab === 'add'
-                  ? 'bg-[#5f1340] text-white shadow-xs'
-                  : 'text-slate-500 hover:text-[#313030]'
-              }`}
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span className="truncate">Aktivasi Member Baru</span>
-            </button>
+          <div className="grid grid-cols-3 gap-1 sm:gap-1.5 bg-[#f8f8f8] border border-[#e0e0e0] p-1 sm:p-1.5 rounded-2xl w-full xl:w-auto min-w-0">
+            {[
+              ['catalog', Users, 'Daftar Member', 'Daftar'],
+              ['add', Plus, 'Tambah Member', 'Member'],
+              ['deposit', Wallet, 'Ajukan Deposit', 'Deposit']
+            ].map(([key, Icon, label, short]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  scrollToTop();
+                  setActiveTab(key);
+                }}
+                className={`min-w-0 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-2 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer ${
+                  activeTab === key
+                    ? 'bg-[#5f1340] text-white shadow-xs'
+                    : 'text-slate-500 hover:text-[#313030] hover:bg-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="sm:hidden leading-none">{short}</span>
+                <span className="hidden sm:inline whitespace-nowrap">{label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -188,6 +222,8 @@ export default function Membership() {
             onSwitchToCatalog={() => setActiveTab('catalog')}
           />
         )}
+
+        {activeTab === 'deposit' && <DepositRequest showToast={showToast} />}
       </main>
     </div>
   );

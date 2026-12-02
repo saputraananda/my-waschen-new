@@ -2,21 +2,59 @@ import { myWaschenPool } from '../db/pool.js';
 import { todayWibISO, toWibDateKey, addWibDays } from '../utils/wib.js';
 import { buildPaymentProofUrl } from '../utils/paymentLog.js';
 import { safeUnlinkAbsPath } from '../middleware/upload.js';
+import { emitDashboardRefresh } from '../socket.js';
 
-/** Paket aktif untuk outlet: paket khusus outlet bila ada, selain itu paket umum. */
-async function listPackagesForOutlet(conn, outletId) {
-  if (outletId) {
-    const [own] = await conn.query(
-      'SELECT * FROM mst_membership_package WHERE is_active = 1 AND outlet_id = ? ORDER BY top_up_amount ASC',
-      [outletId]
-    );
-    if (own.length) return own;
+/**
+ * Outlet tempat paket berlaku (mst_membership_package_outlet, bisa banyak).
+ * Kosong = paket umum (semua outlet). Tabel belum ada / belum diisi → pakai kolom lama outlet_id.
+ */
+async function attachPackageOutlets(conn, rows) {
+  const ids = rows.map((r) => r.id);
+  const map = new Map();
+  if (ids.length) {
+    try {
+      const [links] = await conn.query('SELECT package_id, outlet_id FROM mst_membership_package_outlet WHERE package_id IN (?)', [ids]);
+      for (const l of links) {
+        if (!map.has(l.package_id)) map.set(l.package_id, []);
+        map.get(l.package_id).push(Number(l.outlet_id));
+      }
+    } catch (err) {
+      if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+    }
   }
-  const [rows] = await conn.query(
-    'SELECT * FROM mst_membership_package WHERE is_active = 1 AND outlet_id IS NULL ORDER BY top_up_amount ASC'
-  );
-  return rows;
+  return rows.map((r) => ({
+    ...r,
+    outlet_ids: map.get(r.id) || (r.outlet_id != null ? [Number(r.outlet_id)] : [])
+  }));
 }
+
+/** Paket berlaku di outlet ini? (paket umum selalu berlaku) */
+const packageAvailableAt = (pkg, outletId) => !pkg.outlet_ids.length || pkg.outlet_ids.includes(Number(outletId));
+
+/**
+ * Paket aktif untuk outlet: paket umum (tanpa outlet) berlaku di SEMUA outlet, ditambah paket yang
+ * dipasang ke outlet itu. Paket khusus menggantikan paket umum dengan tier yang sama (mis. Gold Transyogi
+ * menggantikan Gold umum di Transyogi) supaya tidak dobel. Paket Deposit selalu ikut tampil.
+ * outlet_id pada hasil = outlet ini bila paket khusus (dipakai frontend: tanpa bonus saldo).
+ */
+async function listPackagesForOutlet(conn, outletId) {
+  const [raw] = await conn.query(
+    'SELECT * FROM mst_membership_package WHERE is_active = 1 ORDER BY top_up_amount ASC, id ASC'
+  );
+  const rows = (await attachPackageOutlets(conn, raw)).filter((r) => (outletId ? packageAvailableAt(r, outletId) : !r.outlet_ids.length));
+  const ownTiers = new Set(
+    rows.filter((r) => r.outlet_ids.length && r.tier && String(r.package_kind || 'Membership') === 'Membership')
+      .map((r) => r.tier)
+  );
+  return rows
+    .filter((r) => r.outlet_ids.length
+      || String(r.package_kind || 'Membership') === 'Deposit'
+      || !r.tier
+      || !ownTiers.has(r.tier))
+    .map((r) => ({ ...r, outlet_id: r.outlet_ids.length ? (Number(outletId) || r.outlet_ids[0]) : null }));
+}
+
+const isDepositPackage = (pkg) => String(pkg?.package_kind || 'Membership') === 'Deposit';
 
 /**
  * GET /api/memberships/packages?outlet_id=
@@ -187,9 +225,14 @@ export const createMembership = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Paket membership tidak ditemukan' });
     }
 
-    const requestedPkg = pkgRows[0];
+    const [requestedPkg] = await attachPackageOutlets(connection, pkgRows);
+    // Paket Deposit (Kompensasi/Partnership) tidak lewat aktivasi: diajukan & disetujui admin Alsa
+    if (isDepositPackage(requestedPkg)) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, message: 'Paket deposit diajukan lewat menu Ajukan Deposit (perlu persetujuan admin).' });
+    }
     // Paket khusus outlet hanya bisa dibeli di outlet itu.
-    if (requestedPkg.outlet_id != null && Number(requestedPkg.outlet_id) !== Number(outletId)) {
+    if (!packageAvailableAt(requestedPkg, outletId)) {
       await connection.rollback();
       return res.status(400).json({ success: false, message: 'Paket membership ini tidak tersedia di outlet ini.' });
     }
@@ -201,7 +244,7 @@ export const createMembership = async (req, res) => {
     // Paket Diamond (1M) -> Bonus Rp 50.000 (Total saldo bertambah +1.050.000)
     // Paket khusus outlet (mis. Transyogi) & paket KOL tanpa bonus saldo.
     let bonusAmount = 0;
-    if (requestedPkg.outlet_id != null || String(requestedPkg.tier) === 'KOL') {
+    if (requestedPkg.outlet_ids.length || String(requestedPkg.tier) === 'KOL') {
       bonusAmount = 0;
     } else if (String(requestedPkg.tier).toLowerCase().includes('diamond') || topUpAmount >= 1000000) {
       bonusAmount = 50000;
@@ -404,5 +447,176 @@ export const createMembership = async (req, res) => {
     connection.release();
     // Transaksi batal → hapus file bukti yang sudah terunggah
     if (!committed && req.file?.path) await safeUnlinkAbsPath(req.file.path);
+  }
+};
+
+/* ─────────────── Deposit Kompensasi / Partnership (perlu ACC admin Alsa) ─────────────── */
+
+const parseRefs = (value) => {
+  let list = value;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { list = []; }
+  }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list
+    .map((r) => ({ id: Number(r?.id) || null, order_no: String(r?.order_no || r?.orderNo || '').trim().slice(0, 40) }))
+    .filter((r) => r.order_no && !seen.has(r.order_no) && seen.add(r.order_no))
+    .slice(0, 20);
+};
+
+/**
+ * POST /api/memberships/deposit-requests
+ * Body: { customerId, packageId, outletId, amount, reason, refTransactions?: [{id, order_no}] }
+ * Saldo BELUM bertambah — menunggu persetujuan admin di Alora SuperApp.
+ */
+export const createDepositRequest = async (req, res) => {
+  try {
+    const { customerId, packageId, outletId, amount, reason } = req.body || {};
+    const amt = Math.round(Number(amount) || 0);
+    const why = String(reason || '').trim();
+    if (!customerId || !packageId) return res.status(400).json({ success: false, message: 'Customer dan paket deposit wajib dipilih' });
+    if (amt <= 0) return res.status(400).json({ success: false, message: 'Nominal deposit harus lebih dari 0' });
+    if (!why) return res.status(400).json({ success: false, message: 'Alasan wajib diisi' });
+
+    const [pkgRows] = await myWaschenPool.query('SELECT * FROM mst_membership_package WHERE id = ? AND is_active = 1 LIMIT 1', [packageId]);
+    const [pkg] = await attachPackageOutlets(myWaschenPool, pkgRows);
+    if (!pkg || !isDepositPackage(pkg)) return res.status(400).json({ success: false, message: 'Paket deposit tidak ditemukan' });
+    if (Number(pkg.is_paid_deposit) === 1) {
+      return res.status(400).json({ success: false, message: 'Deposit berbayar tidak perlu pengajuan — isi metode & bukti bayar, saldo langsung masuk.' });
+    }
+    if (!packageAvailableAt(pkg, outletId)) {
+      return res.status(400).json({ success: false, message: 'Paket deposit ini tidak tersedia di outlet ini.' });
+    }
+    const [[cust]] = await myWaschenPool.query('SELECT id FROM mst_customer WHERE id = ? LIMIT 1', [customerId]);
+    if (!cust) return res.status(404).json({ success: false, message: 'Pelanggan tidak ditemukan' });
+
+    const refs = parseRefs(req.body?.refTransactions);
+    const employeeId = Number(req.auth?.employeeId) || null;
+    const [result] = await myWaschenPool.query(
+      `INSERT INTO tr_deposit_request
+         (customer_id, outlet_id, package_id, category, amount, reason, ref_transactions, status, source, requested_by_employee_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Pengajuan', 'POS', ?)`,
+      [customerId, Number(outletId) || null, pkg.id, pkg.name, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, employeeId]
+    );
+    emitDashboardRefresh('deposit-request:updated', { outletId: Number(outletId) || null, id: result.insertId });
+    return res.status(201).json({
+      success: true,
+      message: `Pengajuan deposit ${pkg.name} Rp ${amt.toLocaleString('id-ID')} terkirim — menunggu persetujuan admin`,
+      data: { id: result.insertId }
+    });
+  } catch (error) {
+    console.error('Error createDepositRequest:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengajukan deposit' });
+  }
+};
+
+/** GET /api/memberships/deposit-requests?outlet_id=&customer_id= — pengajuan terbaru (maks 100). */
+export const getDepositRequests = async (req, res) => {
+  try {
+    const where = ['1=1'];
+    const params = [];
+    const outletId = parseInt(req.query.outlet_id, 10);
+    const customerId = parseInt(req.query.customer_id, 10);
+    if (outletId) { where.push('r.outlet_id = ?'); params.push(outletId); }
+    if (customerId) { where.push('r.customer_id = ?'); params.push(customerId); }
+    const [rows] = await myWaschenPool.query(
+      `SELECT r.id, r.customer_id, c.name AS customer_name, c.phone AS customer_phone, r.outlet_id, r.category, r.amount,
+              r.reason, r.ref_transactions, r.status, r.source, r.requested_by_employee_id, r.requested_by_name,
+              r.reviewed_by_name, r.reviewed_at, r.rejected_reason, r.created_at
+       FROM tr_deposit_request r
+       LEFT JOIN mst_customer c ON c.id = r.customer_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY r.id DESC LIMIT 100`,
+      params
+    );
+    return res.json({ success: true, data: rows.map((r) => ({ ...r, ref_transactions: parseRefs(r.ref_transactions) })) });
+  } catch (error) {
+    console.error('Error getDepositRequests:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat pengajuan deposit' });
+  }
+};
+
+/** GET /api/memberships/nota-search?q= — cari nota referensi kompensasi (nomor, nama & alamat customer). */
+export const searchNotaForDeposit = async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 3) return res.json({ success: true, data: [] });
+    const like = `%${q}%`;
+    const [rows] = await myWaschenPool.query(
+      `SELECT t.id, t.order_no, t.order_date, t.grand_total, c.name AS customer_name,
+              COALESCE(NULLIF(TRIM(c.full_address), ''), NULLIF(TRIM(c.address), '')) AS customer_address
+       FROM tr_transaction t
+       LEFT JOIN mst_customer c ON c.id = t.customer_id
+       WHERE t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?
+       ORDER BY t.id DESC
+       LIMIT 15`,
+      [like, like, like]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error('Error searchNotaForDeposit:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mencari nota' });
+  }
+};
+
+/**
+ * POST /api/memberships/deposit-paid (POS) & /api/internal/memberships/deposit (Alora SuperApp)
+ * Deposit BERBAYAR untuk customer non-member: customer membayar uang sungguhan → saldo LANGSUNG masuk
+ * (tanpa ACC), tanpa tier / masa berlaku / bonus. Bukti bayar wajib (field `proof`).
+ * Tercatat tr_customer_deposit type 'Topup' (uang masuk), membership_id NULL.
+ * Body: customerId, packageId, outletId, amount, paymentMethod, notes?, cashierEmployeeId?
+ */
+export const createPaidDeposit = async (req, res) => {
+  const connection = await myWaschenPool.getConnection();
+  try {
+    const { customerId, packageId, outletId, paymentMethod } = req.body || {};
+    const amt = Math.round(Number(req.body?.amount) || 0);
+    const note = String(req.body?.notes || '').trim().slice(0, 300);
+    const fail = async (code, message) => {
+      if (req.file?.path) await safeUnlinkAbsPath(req.file.path);
+      return res.status(code).json({ success: false, message });
+    };
+    if (!customerId || !packageId) return fail(400, 'Customer dan paket deposit wajib dipilih');
+    if (amt <= 0) return fail(400, 'Nominal deposit harus lebih dari 0');
+    if (!String(paymentMethod || '').trim()) return fail(400, 'Metode bayar wajib dipilih');
+    if (/saldo\s*member/i.test(String(paymentMethod))) return fail(400, 'Deposit tidak bisa dibayar dengan Potong Saldo Member.');
+    if (!req.file) return fail(400, 'Bukti pembayaran wajib dilampirkan.');
+
+    const [pkgRows] = await connection.query('SELECT * FROM mst_membership_package WHERE id = ? AND is_active = 1 LIMIT 1', [packageId]);
+    const [pkg] = await attachPackageOutlets(connection, pkgRows);
+    if (!pkg || !isDepositPackage(pkg) || Number(pkg.is_paid_deposit) !== 1) return fail(400, 'Paket deposit berbayar tidak ditemukan');
+    if (!packageAvailableAt(pkg, outletId)) return fail(400, 'Paket deposit ini tidak tersedia di outlet ini.');
+
+    const proofUrl = buildPaymentProofUrl(req.file.filename || req.file.path);
+    const employeeId = Number(req.auth?.employeeId) || Number(req.body?.cashierEmployeeId) || null;
+
+    await connection.beginTransaction();
+    const [[cust]] = await connection.query('SELECT id, name, deposit_balance FROM mst_customer WHERE id = ? LIMIT 1 FOR UPDATE', [customerId]);
+    if (!cust) { await connection.rollback(); return fail(404, 'Pelanggan tidak ditemukan'); }
+    const before = parseFloat(cust.deposit_balance) || 0;
+    const after = before + amt;
+    await connection.query('UPDATE mst_customer SET deposit_balance = ?, updated_at = NOW() WHERE id = ?', [after, cust.id]);
+    const [dep] = await connection.query(
+      `INSERT INTO tr_customer_deposit
+         (customer_id, order_id, outlet_id, cashier_employee_id, type, amount, balance_before, balance_after, payment_method, payment_proof_url, membership_id, notes)
+       VALUES (?, NULL, ?, ?, 'Topup', ?, ?, ?, ?, ?, NULL, ?)`,
+      [cust.id, Number(outletId) || null, employeeId, amt, before, after, String(paymentMethod).slice(0, 100), proofUrl,
+        `Deposit${/^deposit$/i.test(String(pkg.name).trim()) ? '' : ` ${pkg.name}`} (non member) Rp ${amt.toLocaleString('id-ID')}${note ? ` — ${note}` : ''}`]
+    );
+    await connection.commit();
+    emitDashboardRefresh('customer:updated', { outletId: Number(outletId) || null, customerId: cust.id });
+    return res.status(201).json({
+      success: true,
+      message: `Deposit Rp ${amt.toLocaleString('id-ID')} masuk ke saldo ${cust.name}`,
+      data: { depositId: dep.insertId, balanceAfter: after }
+    });
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    console.error('Error createPaidDeposit:', error);
+    if (req.file?.path) await safeUnlinkAbsPath(req.file.path);
+    return res.status(500).json({ success: false, message: 'Gagal menyimpan deposit' });
+  } finally {
+    connection.release();
   }
 };

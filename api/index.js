@@ -24,6 +24,7 @@ import complaintInternalRoutes from './routes/complaintInternal.routes.js';
 import outletInternalRoutes from './routes/outletInternal.routes.js';
 import deleteRequestInternalRoutes from './routes/deleteRequestInternal.routes.js';
 import refundApprovalInternalRoutes from './routes/refundApprovalInternal.routes.js';
+import membershipInternalRoutes from './routes/membershipInternal.routes.js';
 import dropPointRoutes from './routes/dropPoint.routes.js';
 import { getBaseUploadDir, getUploadUrlPrefix, uploadPaymentReceipt, verifyUploadContents, buildUploadPublicUrl, safeUnlinkUploadUrl } from './middleware/upload.js';
 import { requirePosAuth } from './middleware/requireAuth.js';
@@ -85,6 +86,7 @@ app.use('/api/internal/complaint-docs', complaintInternalRoutes);
 app.use('/api/internal', outletInternalRoutes);
 app.use('/api/internal/delete-request-docs', deleteRequestInternalRoutes);
 app.use('/api/internal/refund-approval-docs', refundApprovalInternalRoutes);
+app.use('/api/internal/memberships', membershipInternalRoutes);
 // Waschen Mobile -> POS: QC Frontliner dari app Mobile ikut memperbarui galeri Foto Item
 app.use('/api/internal/qc-item-photos', qcItemPhotoInternalRoutes);
 

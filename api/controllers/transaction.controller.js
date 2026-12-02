@@ -409,6 +409,14 @@ export const createTransaction = async (req, res) => {
 
     const transactionId = orderResult.insertId;
 
+    // Lunas langsung saat nota dibuat → pelunas = pembuat nota (dulu kosong, tampil "Lunas: —" di SuperApp)
+    if (resolvedStatus === 'Lunas' && resolvedCashierId) {
+      await connection.query(
+        'UPDATE tr_transaction SET settled_by_employee_id = ?, settled_at = paid_at WHERE id = ? AND settled_by_employee_id IS NULL',
+        [resolvedCashierId, transactionId]
+      );
+    }
+
     // 2. Insert tr_transaction_detail + potong stok BOM layanan (jika ada)
     // is_production dari master kategori (bukan dari client): 0 = biaya tambahan, langsung Selesai, tidak masuk QC/produksi
     const itemServiceIds = items.map((it) => parseInt(it.serviceId || it.serviceDbId || it.id, 10));

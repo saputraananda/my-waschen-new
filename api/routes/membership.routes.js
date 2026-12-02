@@ -3,7 +3,11 @@ import {
   getMembershipPackages,
   getMemberships,
   getMembershipMutations,
-  createMembership
+  createMembership,
+  createDepositRequest,
+  getDepositRequests,
+  searchNotaForDeposit,
+  createPaidDeposit
 } from '../controllers/membership.controller.js';
 import { uploadPaymentReceipt, verifyUploadContents } from '../middleware/upload.js';
 import { requirePosAuth } from '../middleware/requireAuth.js';
@@ -11,6 +15,10 @@ import { requirePosAuth } from '../middleware/requireAuth.js';
 const router = express.Router();
 
 router.get('/packages', getMembershipPackages);
+router.get('/deposit-requests', getDepositRequests);
+router.post('/deposit-requests', requirePosAuth, createDepositRequest);
+router.post('/deposit-paid', requirePosAuth, uploadPaymentReceipt, verifyUploadContents, createPaidDeposit);
+router.get('/nota-search', searchNotaForDeposit);
 router.get('/mutations', getMembershipMutations);
 router.get('/', getMemberships);
 router.post('/', requirePosAuth, uploadPaymentReceipt, verifyUploadContents, createMembership);

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
-  ArrowLeft,
   CreditCard,
   RotateCcw,
   Save,
@@ -98,7 +97,9 @@ export default function AddMember({
     ])
       .then(([pkgRes, payRes]) => {
         if (pkgRes.data?.success && pkgRes.data.data?.length > 0) {
-          const list = pkgRes.data.data;
+          // Paket Deposit (Kompensasi/Partnership) lewat tab Ajukan Deposit, bukan aktivasi member
+          const list = pkgRes.data.data.filter((p) => p.package_kind !== 'Deposit');
+          if (!list.length) return;
           setPackages(list);
           setPackageId(list[0].id);
           setPaidAmount(formatRupiah(list[0].top_up_amount));
@@ -283,18 +284,9 @@ export default function AddMember({
             <CreditCard className="h-6 w-6" />
           </div>
           <div>
-            <h2 className="text-lg font-black text-[#313030]">Aktivasi Member Waschen</h2>
+            <h2 className="text-lg font-black text-[#313030]">Tambah Member</h2>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-xl text-xs transition-colors cursor-pointer self-start sm:self-auto"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>Kembali</span>
-        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

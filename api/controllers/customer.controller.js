@@ -234,9 +234,39 @@ const resolveSourceId = async (sourceId, sourceName) => {
 /**
  * GET /api/customers
  */
+/**
+ * Ringkasan deposit per pelanggan (untuk filter "Deposit" di Daftar Member POS):
+ * total deposit masuk, kategori deposit terakhir (Kompensasi/Partnership/Deposit), tanggal terakhir.
+ */
+async function attachDepositSummary(rows) {
+  const ids = rows.map((r) => r.id);
+  if (!ids.length) return;
+  const [sum] = await myWaschenPool.query(
+    `SELECT d.customer_id,
+            COALESCE(SUM(CASE WHEN d.type <> 'Payment_Debit' THEN d.amount ELSE 0 END), 0) AS total_in,
+            MAX(CASE WHEN d.type <> 'Payment_Debit' THEN d.created_at END) AS last_at,
+            SUBSTRING_INDEX(GROUP_CONCAT(
+              CASE WHEN d.type = 'Bonus' AND d.payment_method IS NOT NULL THEN d.payment_method
+                   WHEN d.type = 'Topup' AND d.notes LIKE 'Deposit%(non member)%' THEN 'Deposit' END
+              ORDER BY d.id DESC SEPARATOR '||'), '||', 1) AS category
+     FROM tr_customer_deposit d
+     WHERE d.customer_id IN (?)
+     GROUP BY d.customer_id`,
+    [ids]
+  );
+  const map = new Map(sum.map((x) => [Number(x.customer_id), x]));
+  for (const r of rows) {
+    const x = map.get(Number(r.id));
+    r.deposit_total_in = Number(x?.total_in) || 0;
+    r.deposit_last_at = x?.last_at || null;
+    r.deposit_category = x?.category || 'Saldo lama';
+  }
+}
+
 export const getCustomers = async (req, res) => {
   try {
-    const { search, tier, tier_id, outlet_id, has_membership, home_branch, lite } = req.query;
+    const { search, tier, tier_id, outlet_id, has_membership, home_branch, lite, deposit_only } = req.query;
+    const depositOnly = deposit_only === '1' || deposit_only === 'true';
     let sql = `${CUSTOMER_SELECT} WHERE c.is_active = 1`;
     const params = [];
 
@@ -262,6 +292,11 @@ export const getCustomers = async (req, res) => {
 
     if (has_membership === '1' || has_membership === 'true') {
       sql += ' AND c.active_membership_id IS NOT NULL';
+    }
+    // Pelanggan deposit: punya saldo/mutasi deposit tapi tidak pernah punya membership
+    if (depositOnly) {
+      sql += ` AND NOT EXISTS (SELECT 1 FROM tr_membership mx WHERE mx.customer_id = c.id)
+               AND (COALESCE(c.deposit_balance, 0) <> 0 OR EXISTS (SELECT 1 FROM tr_customer_deposit d0 WHERE d0.customer_id = c.id))`;
     }
 
     // Cabang asal pelanggan; "Waschen Laundry X" dicocokkan ke "X". Pelanggan tanpa cabang tetap ikut.
@@ -293,6 +328,7 @@ export const getCustomers = async (req, res) => {
         ? `${CUSTOMER_SELECT_PICKER} ${sql.slice(CUSTOMER_SELECT.length)}`
         : sql;
       const [rows] = await myWaschenPool.query(`${listSql} ${orderBy}`, params);
+      if (depositOnly) await attachDepositSummary(rows);
       return res.status(200).json({ success: true, data: rows });
     }
 
