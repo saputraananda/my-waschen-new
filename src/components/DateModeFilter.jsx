@@ -13,7 +13,8 @@ const buildYearOptions = (currentYear) => (
 );
 
 /**
- * Filter tanggal 2 mode (inline compact):
+ * Filter tanggal (inline compact):
+ * - day (opsional, allowDay): satu tanggal
  * - cutoff: otomatis 26 → 25
  * - range: dari–sampai manual
  */
@@ -30,6 +31,12 @@ export default function DateModeFilter({
   showCutoffLabel = true,
   /** Tampilkan tombol "Semua" (tanpa batas tanggal) di depan Cutoff/Range. */
   allowAll = false,
+  /** Tampilkan mode "Tanggal" (satu hari) di depan Cutoff/Range. */
+  allowDay = false,
+  day = '',
+  onDayChange,
+  /** Batas atas tanggal (YYYY-MM-DD), mis. hari ini. */
+  maxDate,
   className = ''
 }) {
   const defaultMonth = useMemo(() => getCutoffMonthKey(), []);
@@ -62,6 +69,20 @@ export default function DateModeFilter({
             Semua
           </button>
         )}
+        {allowDay && (
+          <button
+            type="button"
+            onClick={() => onModeChange?.('day')}
+            className={`px-2.5 py-1.5 text-[10px] font-black transition-colors cursor-pointer border-r border-[#e0e0e0] ${
+              mode === 'day'
+                ? 'bg-[#5f1340] text-white'
+                : 'bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+            title="Satu tanggal"
+          >
+            Tanggal
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onModeChange?.('cutoff')}
@@ -87,7 +108,16 @@ export default function DateModeFilter({
         </button>
       </div>
 
-      {mode === 'all' ? null : mode === 'cutoff' ? (
+      {mode === 'all' ? null : mode === 'day' ? (
+        <input
+          type="date"
+          value={day}
+          max={maxDate}
+          onChange={(e) => { if (e.target.value) onDayChange?.(e.target.value); }}
+          className="w-[8.5rem] px-2 py-1.5 border border-[#e0e0e0] rounded-xl text-[11px] font-bold text-[#313030] bg-white outline-none focus:border-[#5f1340] cursor-pointer"
+          title="Tanggal"
+        />
+      ) : mode === 'cutoff' ? (
         <>
           <select
             value={activeMonthNo}
@@ -129,6 +159,7 @@ export default function DateModeFilter({
           <input
             type="date"
             value={rangeStart}
+            max={maxDate}
             onChange={(e) => onRangeStartChange?.(e.target.value)}
             className="w-[8.5rem] px-2 py-1.5 border border-[#e0e0e0] rounded-xl text-[11px] font-bold text-[#313030] bg-white outline-none focus:border-[#5f1340] cursor-pointer"
             title="Tanggal mulai"
@@ -137,6 +168,8 @@ export default function DateModeFilter({
           <input
             type="date"
             value={rangeEnd}
+            min={rangeStart || undefined}
+            max={maxDate}
             onChange={(e) => onRangeEndChange?.(e.target.value)}
             className="w-[8.5rem] px-2 py-1.5 border border-[#e0e0e0] rounded-xl text-[11px] font-bold text-[#313030] bg-white outline-none focus:border-[#5f1340] cursor-pointer"
             title="Tanggal akhir"

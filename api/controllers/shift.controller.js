@@ -927,13 +927,21 @@ export const closeShift = async (req, res) => {
 export const getDailyReport = async (req, res) => {
   try {
     const outletId = parseInt(req.query.outlet_id) || 2;
-    const date = req.query.date || todayWibISO();
+    const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    let date = isDate(req.query.date) ? req.query.date : todayWibISO();
+    // Rentang opsional (date_to); maks 62 hari supaya query tetap ringan
+    let dateTo = isDate(req.query.date_to) ? req.query.date_to : date;
+    if (dateTo < date) [date, dateTo] = [dateTo, date];
+    const spanDays = (new Date(`${dateTo}T00:00:00Z`) - new Date(`${date}T00:00:00Z`)) / 86400000;
+    if (spanDays > 62) {
+      return res.status(400).json({ success: false, message: 'Rentang tanggal maksimal 62 hari' });
+    }
 
     const [shifts] = await myWaschenPool.query(
       `SELECT * FROM tr_cashier_shift
-       WHERE outlet_id = ? AND DATE(opened_at) = ?
-       ORDER BY shift_number ASC, id ASC`,
-      [outletId, date]
+       WHERE outlet_id = ? AND DATE(opened_at) BETWEEN ? AND ?
+       ORDER BY DATE(opened_at) ASC, shift_number ASC, id ASC`,
+      [outletId, date, dateTo]
     );
 
     const result = [];
@@ -961,7 +969,7 @@ export const getDailyReport = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: result,
-      meta: { outletId, date }
+      meta: { outletId, date, dateTo }
     });
   } catch (error) {
     console.error('getDailyReport:', error);

@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import HeaderNav from '../../components/HeaderNav';
 import { formatEmployeeName } from '../../utils/FormatName.js';
 import { todayWibISO } from '../../utils/wib.js';
+import DateModeFilter from '../../components/DateModeFilter.jsx';
+import { getCutoffMonthKey, getCutoffRangeForMonth } from '../../utils/dateCutoffFilter.js';
 import { exportDailyReportToExcel } from '../../utils/exportDailyReport.js';
 import { Copy, FileText, Banknote, Check, ChevronDown, FileSpreadsheet } from 'lucide-react';
 import { ProofLink } from '../../components/ImageLightbox.jsx';
@@ -14,7 +16,25 @@ export default function DailyReport() {
   const [activeOutletName, setActiveOutletName] = useState(localStorage.getItem('activeOutletName') || '');
   const [activeOutletId, setActiveOutletId] = useState(localStorage.getItem('activeOutletId') || '2');
   const [outlets, setOutlets] = useState([]);
-  const [date, setDate] = useState(todayWibISO());
+  // Filter tanggal: satu tanggal / cutoff (26 → 25) / range
+  const [dateMode, setDateMode] = useState('day');
+  const [day, setDay] = useState(todayWibISO());
+  const [cutoffMonth, setCutoffMonth] = useState(getCutoffMonthKey());
+  const [rangeStart, setRangeStart] = useState(todayWibISO());
+  const [rangeEnd, setRangeEnd] = useState(todayWibISO());
+  const { date, dateTo } = useMemo(() => {
+    if (dateMode === 'cutoff') {
+      const c = getCutoffRangeForMonth(cutoffMonth);
+      return { date: c.start, dateTo: c.end };
+    }
+    if (dateMode === 'range') {
+      const a = rangeStart || rangeEnd || todayWibISO();
+      const b = rangeEnd || a;
+      return a <= b ? { date: a, dateTo: b } : { date: b, dateTo: a };
+    }
+    return { date: day, dateTo: day };
+  }, [dateMode, day, cutoffMonth, rangeStart, rangeEnd]);
+  const isRange = dateTo !== date;
   const [shifts, setShifts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState(null);
@@ -45,7 +65,7 @@ export default function DailyReport() {
       setLoading(true);
       try {
         const res = await axios.get('/api/shifts/daily-report', {
-          params: { outlet_id: activeOutletId, date }
+          params: { outlet_id: activeOutletId, date, date_to: dateTo }
         });
         if (res.data?.success) setShifts(res.data.data || []);
         else setShifts([]);
@@ -57,7 +77,7 @@ export default function DailyReport() {
       }
     };
     load();
-  }, [activeOutletId, date]);
+  }, [activeOutletId, date, dateTo]);
 
   const toggleVerify = async (shiftId, t) => {
     const next = Number(t.is_verified) !== 1;
@@ -79,7 +99,7 @@ export default function DailyReport() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      await exportDailyReportToExcel({ shifts, date, outletName: activeOutletName });
+      await exportDailyReportToExcel({ shifts, date, dateTo, outletName: activeOutletName });
     } catch (err) {
       console.error(err);
       alert('Gagal export Excel: ' + (err.message || err));
@@ -134,11 +154,21 @@ export default function DailyReport() {
                 ))}
               </select>
             )}
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full min-w-0 sm:w-auto appearance-none [-webkit-appearance:none] bg-white px-3 py-2.5 border border-[#e0e0e0] rounded-xl text-xs font-bold outline-none focus:border-[#5f1340]"
+            <DateModeFilter
+              className="col-span-2 sm:col-span-1 min-w-0"
+              allowDay
+              mode={dateMode}
+              onModeChange={setDateMode}
+              day={day}
+              onDayChange={setDay}
+              maxDate={todayWibISO()}
+              cutoffMonth={cutoffMonth}
+              onCutoffMonthChange={setCutoffMonth}
+              rangeStart={rangeStart}
+              rangeEnd={rangeEnd}
+              onRangeStartChange={setRangeStart}
+              onRangeEndChange={setRangeEnd}
+              onReset={() => { setRangeStart(todayWibISO()); setRangeEnd(todayWibISO()); }}
             />
             <button
               type="button"
@@ -158,7 +188,7 @@ export default function DailyReport() {
           </div>
         ) : shifts.length === 0 ? (
           <div className="bg-white border border-[#e0e0e0] rounded-3xl p-12 text-center text-slate-400 text-xs font-bold">
-            Tidak ada shift di tanggal ini
+            {isRange ? 'Tidak ada shift di rentang tanggal ini' : 'Tidak ada shift di tanggal ini'}
           </div>
         ) : (
           shifts.map((s) => {
@@ -174,6 +204,7 @@ export default function DailyReport() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <h2 className="text-base font-black text-[#5f1340]">
                         Shift {Number(s.shift_number) === 2 ? 'Siang' : 'Pagi'}
+                        {isRange && <span className="text-slate-500 font-bold text-xs ml-1.5">· {fmtDay(s.opened_at)}</span>}
                       </h2>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${isOpen ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                         {isOpen ? 'Open' : (s.close_type ? `Closed · ${s.close_type}` : s.status)}
@@ -359,6 +390,12 @@ export default function DailyReport() {
 }
 
 /** Jam:menit dari tanggal ISO. */
+function fmtDay(v) {
+  if (!v) return '-';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString('id-ID', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+}
+
 function fmtTime(v) {
   if (!v) return '-';
   const d = new Date(v);
