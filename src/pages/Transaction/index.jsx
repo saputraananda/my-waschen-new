@@ -6,7 +6,7 @@ import { useNetworkRestored } from '../../hooks/useNetworkRestored.js';
 import HeaderNav from '../../components/HeaderNav';
 import { formatName, formatEmployeeName } from '../../utils/FormatName.js';
 import { getBankAccountForOutlet, OUTLET_BANK_ACCOUNTS } from '../../utils/bankAccounts.js';
-import { resolvePaymentMethodString, isWalletPaymentMethod } from '../../components/CascadingPaymentSelector.jsx';
+import { resolvePaymentMethodString, isWalletPaymentMethod, walletOfMethod, customerWalletBalances } from '../../components/CascadingPaymentSelector.jsx';
 import {
   ShoppingBag as IconBag,
   Users as IconUsers,
@@ -858,14 +858,35 @@ export default function TransactionPage() {
   }, [cartItems, isExpress, activePromo, autoPromos, selectedCustomer, mainCategory, paymentStatus]);
 
   const isMemberBalanceMethod = isWalletPaymentMethod(mainCategory);
+  // Saldo kategori yang dipilih (Potong Saldo ...). null = bukan metode saldo.
+  const walletBal = isMemberBalanceMethod
+    ? (customerWalletBalances(paymentCustomer)[walletOfMethod(mainCategory)] || 0)
+    : null;
 
   useEffect(() => {
-    if (paymentStatus === 'Lunas' && !isMemberBalanceMethod && !isOutstandingDropOff) {
-      setPaidAmountInput(formatRupiah(calculations.grandTotal));
-    } else if (paymentStatus === 'DP' && !paidAmountInput) {
-      setPaidAmountInput(formatRupiah(Math.max(50000, Math.floor(calculations.grandTotal / 2))));
+    if (isOutstandingDropOff) return;
+    const total = calculations.grandTotal;
+    const paid = parseRupiah(paidAmountInput);
+    // Potong saldo = pakai saldo semaksimal mungkin:
+    // - saldo kurang dari tagihan → DP sebesar seluruh saldo (saldo habis sampai 0), sisanya piutang
+    // - saldo cukup → Lunas penuh
+    if (isMemberBalanceMethod && walletBal > 0) {
+      if (walletBal < total) {
+        if (paymentStatus !== 'DP') setPaymentStatus('DP');
+        if (paid !== walletBal) setPaidAmountInput(formatRupiah(walletBal));
+      } else if (paymentStatus === 'DP') {
+        setPaymentStatus('Lunas');
+      }
+      return;
     }
-  }, [paymentStatus, calculations.grandTotal, isMemberBalanceMethod, isOutstandingDropOff]);
+    if (paymentStatus === 'Lunas' && !isMemberBalanceMethod) {
+      setPaidAmountInput(formatRupiah(total));
+    } else if (paymentStatus === 'DP' && (!paid || paid >= total)) {
+      // Isian awal DP harus < total (dulu bisa = total → tidak bisa simpan)
+      const half = Math.floor(total / 2);
+      setPaidAmountInput(formatRupiah(total > 100000 ? Math.max(50000, half) : half));
+    }
+  }, [paymentStatus, calculations.grandTotal, isMemberBalanceMethod, isOutstandingDropOff, walletBal]);
 
   // Simpan draf setiap ada perubahan (hanya jika pelanggan sudah dipilih)
   const orderDoneRef = useRef(false);

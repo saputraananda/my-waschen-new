@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Receipt, ArrowLeft, CreditCard, Save, Upload, Camera, Loader2, Lock } from 'lucide-react';
 import { formatEmployeeName } from '../../../utils/FormatName.js';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
-import CascadingPaymentSelector, { isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { isWalletPaymentMethod, walletOfMethod, customerWalletBalances } from '../../../components/CascadingPaymentSelector.jsx';
 import QcCameraModal from '../../../components/QcCameraModal.jsx';
 import { buildQcPhotoLines, burnQcPhoto } from '../../../utils/qcPhotoStamp.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
@@ -89,7 +89,12 @@ export default function Payment({
   const isDP = paymentStatus === 'DP';
   const showPaymentFields = !isOutstanding;
 
-  const isValidDP = isDP && paidAmountNum > 0 && paidAmountNum < calculations.grandTotal;
+  // Potong saldo: DP tidak boleh melebihi saldo kategori itu
+  const walletName = walletOfMethod(mainCategory);
+  const walletBal = walletName ? (customerWalletBalances(selectedCustomer)[walletName] || 0) : null;
+  const walletShort = walletBal != null && walletBal < calculations.grandTotal;
+  const overWallet = isDP && walletBal != null && paidAmountNum > walletBal;
+  const isValidDP = isDP && paidAmountNum > 0 && paidAmountNum < calculations.grandTotal && !overWallet;
   const isInvalidDP = isDP && !isValidDP;
 
   const isCash = mainCategory === 'Tunai';
@@ -297,11 +302,13 @@ export default function Payment({
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
+                    disabled={walletBal != null && walletShort}
+                    title={walletBal != null && walletShort ? `Saldo ${walletName} kurang — otomatis DP sebesar saldo` : undefined}
                     onClick={() => {
                       setPaymentStatus('Lunas');
                       setIsOutstandingDropOff(false);
                     }}
-                    className={`py-3 rounded-2xl text-xs font-black transition-all cursor-pointer ${
+                    className={`py-3 rounded-2xl text-xs font-black transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isLunas
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'bg-white text-slate-600 border border-[#e0e0e0] hover:bg-slate-50'
@@ -311,11 +318,13 @@ export default function Payment({
                   </button>
                   <button
                     type="button"
+                    disabled={walletBal != null && walletBal > 0 && !walletShort}
+                    title={walletBal != null && walletBal > 0 && !walletShort ? `Saldo ${walletName} cukup — otomatis Lunas` : undefined}
                     onClick={() => {
                       setPaymentStatus('DP');
                       setIsOutstandingDropOff(false);
                     }}
-                    className={`py-3 rounded-2xl text-xs font-black transition-all cursor-pointer ${
+                    className={`py-3 rounded-2xl text-xs font-black transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isDP
                         ? 'bg-amber-600 text-white shadow-sm'
                         : 'bg-white text-slate-600 border border-[#e0e0e0] hover:bg-slate-50'
@@ -352,10 +361,19 @@ export default function Payment({
                   outlets={outlets}
                   paymentMethods={paymentMethods}
                   selectedCustomer={selectedCustomer}
-                  grandTotal={calculations.grandTotal}
+                  grandTotal={isDP && isMemberBalanceMethod ? paidAmountNum : calculations.grandTotal}
+                  allowPartialWallet
                 />
 
-                {!isMemberBalanceMethod && (
+                {walletShort && isDP && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] font-bold text-amber-900 leading-relaxed">
+                    Saldo {walletName} (Rp {walletBal.toLocaleString('id-ID')}) kurang dari tagihan, jadi dicatat sebagai DP.
+                    Sisa Rp {Math.max(0, calculations.grandTotal - paidAmountNum).toLocaleString('id-ID')} jadi piutang, dilunasi nanti di Riwayat.
+                  </div>
+                )}
+
+                {/* Potong saldo + DP tetap perlu nominal DP (yang dipotong dari saldo) */}
+                {(!isMemberBalanceMethod || isDP) && (
                   <>
                     {isLunas ? (
                       <div>
@@ -408,7 +426,11 @@ export default function Payment({
 
                     {isInvalidDP && paidAmountNum > 0 && (
                       <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700">
-                        Nominal DP harus lebih dari 0 dan kurang dari total tagihan.
+                        {overWallet
+                          ? `Nominal DP melebihi saldo ${walletName} (Rp ${walletBal.toLocaleString('id-ID')}).`
+                          : paidAmountNum >= calculations.grandTotal
+                            ? 'Nominal DP sama dengan / melebihi total tagihan. Bayar penuh? Pilih Lunas.'
+                            : 'Nominal DP harus lebih dari 0 dan kurang dari total tagihan.'}
                       </div>
                     )}
                   </>

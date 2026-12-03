@@ -318,6 +318,17 @@ export const createTransaction = async (req, res) => {
           message: 'Nominal DP harus lebih dari 0 dan kurang dari total tagihan'
         });
       }
+      // DP dengan Potong Saldo (Member/Deposit/Kompensasi/...) → potong saldo sebesar nominal DP
+      if (isWalletMethod(paymentMethod)) {
+        depositResult = await applyDepositOnPayment(connection, {
+          customerId: resolvedCustomerId,
+          orderNo,
+          grandTotal: resolvedPaidAmount,
+          paymentMethod,
+          outletId: outletId || 2,
+          cashierEmployeeId: resolvedCashierId
+        });
+      }
       resolvedStatus = 'DP';
     }
 
