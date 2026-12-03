@@ -146,6 +146,7 @@ export default function DetailTransaction() {
     isExpress: isExpressRow(raw),
     isDelivery: raw.is_delivery === 1,
     isSmartlink: raw.source === 'SMARTLINK',
+    isCompliment: Number(raw.is_compliment) === 1,
     accessCode: raw.access_code ? String(raw.access_code) : '',
     deliveryAddress: raw.delivery_address || '',
     deliveryNotes: raw.delivery_notes || '',
@@ -810,6 +811,14 @@ export default function DetailTransaction() {
                         title="Nota lama yang dipindahkan dari Smartlink"
                       >
                         Backdate (Smartlink)
+                      </span>
+                    )}
+                    {order.isCompliment && (
+                      <span
+                        className="px-2.5 py-0.5 rounded-full border border-cyan-200 bg-cyan-50 text-cyan-800 text-[10px] font-black"
+                        title="Dibayar dengan Potong Saldo Kompensasi/Partnership/KOL — tidak masuk revenue"
+                      >
+                        Compliment
                       </span>
                     )}
                   </div>

@@ -27,6 +27,8 @@ export default function CloseShiftModal({
   const [actualPetty, setActualPetty] = useState('');
   const [revenueTunai, setRevenueTunai] = useState('');
   const [revenueNonTunai, setRevenueNonTunai] = useState('');
+  // Potong Saldo Kompensasi/Partnership/KOL: bukan revenue, tetap tanggung jawab shift
+  const [nonRevenue, setNonRevenue] = useState(0);
   const [tab, setTab] = useState('close');
   const [showPinModal, setShowPinModal] = useState(false);
   const verifiedPinRef = useRef(null);
@@ -116,12 +118,14 @@ export default function CloseShiftModal({
           nonTunai = 0;
           for (const t of res.data.data || []) {
             const amt = parseFloat(t.paid_here) || 0;
+            if (/potong\s*saldo\s*(kompensasi|partnership|kol)\b/i.test(t.payment_method || '')) continue;
             if (/tunai|cash/i.test(t.payment_method || '')) tunai += amt;
             else nonTunai += amt;
           }
         }
         setRevenueTunai(formatRupiah(String(Math.round(tunai))));
         setRevenueNonTunai(formatRupiah(String(Math.round(nonTunai))));
+        setNonRevenue(Number(res.data.meta?.revenue?.nonRevenue) || 0);
       }
     } catch (err) {
       setError(err.response?.data?.message || err.message);
@@ -512,6 +516,11 @@ export default function CloseShiftModal({
                   className="w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl font-black text-sm outline-none focus:border-[#5f1340]"
                 />
               </div>
+              {nonRevenue > 0 && (
+                <div className="col-span-full rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-[11px] font-bold text-cyan-900">
+                  Potong Saldo Kompensasi/Partnership/KOL: Rp {Math.round(nonRevenue).toLocaleString('id-ID')} — bukan revenue, tetap tanggung jawab shift ini (nota ada di daftar).
+                </div>
+              )}
             </div>
             )}
           </div>

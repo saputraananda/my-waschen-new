@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { useNetworkRestored } from '../../../hooks/useNetworkRestored.js';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { ClipboardCheck, Camera, Images, QrCode, X, Loader2, Truck, Store, MessageCircle, CheckCircle2, XCircle, PauseCircle, Plus, Trash2, ChevronDown } from 'lucide-react';
+import { ClipboardCheck, Camera, Images, QrCode, X, Loader2, Truck, Store, MessageCircle, CheckCircle2, XCircle, PauseCircle, Plus, Trash2, ChevronDown, StickyNote } from 'lucide-react';
 import HeaderNav from '../../../components/HeaderNav';
 import QcCameraModal from '../../../components/QcCameraModal.jsx';
 import { extractOrderNo } from '../../../utils/extractOrderNo.js';
@@ -373,6 +373,15 @@ function QcSheet({ target, onClose, onSaved }) {
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
+          {/* Catatan per item dari frontliner saat nota dibuat (condition_notes) */}
+          {String(item.condition_notes || '').trim() && String(item.condition_notes).trim() !== '-' && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5">
+              <p className="text-[10px] font-black uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                <StickyNote className="h-3.5 w-3.5" /> Catatan Item
+              </p>
+              <p className="mt-1 text-xs font-semibold text-amber-950 whitespace-pre-wrap break-words">{String(item.condition_notes).trim()}</p>
+            </div>
+          )}
           {Number(item.has_finding) === 1 && (
             <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
               Temuan sebelumnya: {item.finding_note || 'Ada catatan temuan.'}

@@ -86,6 +86,13 @@ export const buildReportText = async ({ outletId, shift, revenue, pettyExpenses,
     .map((label) => `${label.padEnd(14)}: ${formatRp(labelTotals[label])}`)
     .join('\n');
 
+  // Potong Saldo Kompensasi/Partnership/KOL: bukan revenue, tetap dilaporkan sebagai tanggung jawab shift
+  const nonRevenueLine = (Number(split.nonRevenue) || 0) > 0
+    ? `
+POTONG SALDO KOMPENSASI/PARTNERSHIP/KOL (bukan revenue): ${formatRp(split.nonRevenue)}
+`
+    : '';
+
   const pettyOut = pettyExpenses || 0;
   const salesCashOut = salesCashExpenses || 0;
   // Sisa aktual tunai = total pembayaran Tunai pada closing ini (sama dengan baris TUNAI).
@@ -103,7 +110,7 @@ NON TUNAI      : ${formatRp(nonTunai)}
 ${methodLines}
 
 TOTAL          : ${formatRp(total)}
-
+${nonRevenueLine}
 PETTY CASH     : ${formatRp(shift.initial_petty_cash || 0)}
 
 PENGELUARAN            : ${formatRp(salesCashOut)}
@@ -635,7 +642,7 @@ export const getShiftTransactions = async (req, res) => {
         shiftId,
         total: enriched.length,
         verified: enriched.filter((t) => t.is_verified).length,
-        revenue: { tunai: rev.tunai, nonTunai: rev.nonTunai, total: rev.total }
+        revenue: { tunai: rev.tunai, nonTunai: rev.nonTunai, total: rev.total, nonRevenue: rev.nonRevenue || 0, nonRevenueByMethod: rev.nonRevenueByMethod || {} }
       }
     });
   } catch (error) {

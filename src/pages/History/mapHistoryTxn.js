@@ -33,6 +33,8 @@ export const mapHistoryTxn = (t) => ({
   paidAt: t.paid_at || null,
   notes: t.special_notes || '-',
   isSmartlink: t.source === 'SMARTLINK',
+  // Dibayar Potong Saldo Kompensasi/Partnership/KOL → nota Compliment (tidak masuk revenue)
+  isCompliment: Number(t.is_compliment) === 1,
   cleanoxHoldCount: Number(t.cleanox_hold_count) || 0,
   queueNo: t.queue_no ?? null,
   // Delete Request Fields

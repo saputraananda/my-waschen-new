@@ -150,6 +150,9 @@ export function buildDigitalNotaBody(receipt) {
     `Outlet: ${receipt.branch || '-'}`,
     `Terima: ${formatStamp(receipt.createdAtRaw || receipt.createdAt)}`,
     `Selesai: ${selesaiStamp(receipt)}`,
+    ...(receipt.generalNotes && String(receipt.generalNotes).trim() && String(receipt.generalNotes).trim() !== '-'
+      ? [`Catatan: ${String(receipt.generalNotes).trim()}`]
+      : []),
     '',
     '*DETAIL PESANAN*',
     '',

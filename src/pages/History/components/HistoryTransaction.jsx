@@ -598,6 +598,14 @@ export default function HistoryTransaction({
                             Backdate (Smartlink)
                           </span>
                         )}
+                        {order.isCompliment && (
+                          <span
+                            className="bg-cyan-50 text-cyan-800 border border-cyan-200 text-[8px] font-extrabold px-1.5 py-0.5 rounded-md font-sans"
+                            title="Dibayar dengan Potong Saldo Kompensasi/Partnership/KOL — tidak masuk revenue"
+                          >
+                            Compliment
+                          </span>
+                        )}
                         {order.cleanoxHoldCount > 0 && (
                           <span
                             className="bg-rose-50 text-rose-700 border border-rose-200 text-[8px] font-extrabold px-1.5 py-0.5 rounded-md font-sans"

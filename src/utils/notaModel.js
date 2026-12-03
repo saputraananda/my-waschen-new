@@ -215,7 +215,7 @@ export function buildInternalNotaModel(receipt, settings) {
     rows.push(T(`Parfum : ${receipt.perfume && receipt.perfume !== '-' ? receipt.perfume : '-'}`));
   }
   if (on(settings, 'show_notes') && receipt.generalNotes && receipt.generalNotes !== '-') {
-    wrapNotaText(String(receipt.generalNotes)).forEach((l) => rows.push(T(l)));
+    wrapNotaText(`Catatan : ${String(receipt.generalNotes).trim()}`).forEach((l) => rows.push(T(l)));
   }
 
   rows.push({ type: 'dash' });
@@ -278,6 +278,10 @@ export function buildCustomerNotaModel(receipt, settings) {
   if (on(settings, 'show_customer_address')) {
     if (hasAddr) wrapNotaText(`Alamat : ${addr}`).forEach((l) => rows.push(T(l)));
     else rows.push(T('Alamat Konsumen Kosong'));
+  }
+  // Catatan nota (special_notes) juga tampil di nota customer
+  if (on(settings, 'show_notes') && receipt.generalNotes && String(receipt.generalNotes).trim() !== '-') {
+    wrapNotaText(`Catatan : ${String(receipt.generalNotes).trim()}`).forEach((l) => rows.push(T(l)));
   }
 
   rows.push({ type: 'dash' });

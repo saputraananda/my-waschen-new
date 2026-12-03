@@ -1,4 +1,5 @@
 import { isWalletMethod } from '../utils/wallet.js';
+import { attachComplimentFlag } from '../utils/revenue.js';
 import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
@@ -876,6 +877,7 @@ ${joinPart}      ORDER BY t.order_date DESC, t.id DESC`,
     await fillFallbackNames(rows, 'cashier_employee_id', 'cashier_name');
     useLegacyCashierName(rows);
     await attachCleanoxHoldCount(myWaschenPool, rows);
+    await attachComplimentFlag(myWaschenPool, rows);
 
     if (lite) {
       return res.status(200).json({
@@ -1075,6 +1077,7 @@ export const getTransactionDetail = async (req, res) => {
     order.cleanoxItems = items.some((it) => Number(it.is_cleanox) === 1)
       ? await getCleanoxItemsByTransaction(myWaschenPool, order.id)
       : [];
+    await attachComplimentFlag(myWaschenPool, [order]);
 
     return res.status(200).json({
       success: true,
