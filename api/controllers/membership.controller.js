@@ -4,6 +4,7 @@ import { todayWibISO, toWibDateKey, addWibDays } from '../utils/wib.js';
 import { buildPaymentProofUrl } from '../utils/paymentLog.js';
 import { safeUnlinkAbsPath } from '../middleware/upload.js';
 import { emitDashboardRefresh } from '../socket.js';
+import { getEmployeeNames } from '../utils/employeeNames.js';
 
 /**
  * Outlet tempat paket berlaku (mst_membership_package_outlet, bisa banyak).
@@ -521,20 +522,101 @@ export const getDepositRequests = async (req, res) => {
     const customerId = parseInt(req.query.customer_id, 10);
     if (outletId) { where.push('r.outlet_id = ?'); params.push(outletId); }
     if (customerId) { where.push('r.customer_id = ?'); params.push(customerId); }
+    // Filter tanggal pengajuan (YYYY-MM-DD)
+    const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+    if (isDate(req.query.start_date)) { where.push('DATE(r.created_at) >= ?'); params.push(req.query.start_date); }
+    if (isDate(req.query.end_date)) { where.push('DATE(r.created_at) <= ?'); params.push(req.query.end_date); }
     const [rows] = await myWaschenPool.query(
-      `SELECT r.id, r.customer_id, c.name AS customer_name, c.phone AS customer_phone, r.outlet_id, r.category, r.amount,
+      `SELECT r.id, r.customer_id, c.name AS customer_name, c.phone AS customer_phone, r.outlet_id, r.package_id, r.category, r.amount,
               r.reason, r.ref_transactions, r.status, r.source, r.requested_by_employee_id, r.requested_by_name,
               r.reviewed_by_name, r.reviewed_at, r.rejected_reason, r.created_at
        FROM tr_deposit_request r
        LEFT JOIN mst_customer c ON c.id = r.customer_id
        WHERE ${where.join(' AND ')}
-       ORDER BY r.id DESC LIMIT 100`,
+       ORDER BY r.id DESC LIMIT 500`,
       params
     );
-    return res.json({ success: true, data: rows.map((r) => ({ ...r, ref_transactions: parseRefs(r.ref_transactions) })) });
+    // Pengaju dari POS hanya tersimpan employee_id → nama diambil dari data karyawan
+    const names = await getEmployeeNames(rows.map((r) => r.requested_by_employee_id));
+    return res.json({
+      success: true,
+      data: rows.map((r) => ({
+        ...r,
+        requested_by_name: r.requested_by_name || names[r.requested_by_employee_id] || (r.requested_by_employee_id ? `Karyawan #${r.requested_by_employee_id}` : null),
+        ref_transactions: parseRefs(r.ref_transactions)
+      }))
+    });
   } catch (error) {
     console.error('Error getDepositRequests:', error);
     return res.status(500).json({ success: false, message: 'Gagal memuat pengajuan deposit' });
+  }
+};
+
+/**
+ * PATCH /api/memberships/deposit-requests/:id — ubah pengajuan yang BELUM di-ACC.
+ * Body: { packageId?, amount?, reason?, refTransactions? }
+ */
+export const updateDepositRequest = async (req, res) => {
+  try {
+    const id = Number(req.params.id) || 0;
+    const [[cur]] = await myWaschenPool.query('SELECT * FROM tr_deposit_request WHERE id = ? LIMIT 1', [id]);
+    if (!cur) return res.status(404).json({ success: false, message: 'Pengajuan tidak ditemukan' });
+    if (cur.status !== 'Pengajuan') {
+      return res.status(409).json({ success: false, message: `Pengajuan sudah ${cur.status.toLowerCase()} admin — tidak bisa diubah` });
+    }
+    const body = req.body || {};
+    const amt = body.amount !== undefined ? Math.round(Number(body.amount) || 0) : Number(cur.amount);
+    const why = body.reason !== undefined ? String(body.reason || '').trim() : cur.reason;
+    if (amt <= 0) return res.status(400).json({ success: false, message: 'Nominal deposit harus lebih dari 0' });
+    if (!why) return res.status(400).json({ success: false, message: 'Alasan wajib diisi' });
+
+    let pkgId = cur.package_id;
+    let category = cur.category;
+    if (body.packageId && Number(body.packageId) !== Number(cur.package_id)) {
+      const [pkgRows] = await myWaschenPool.query('SELECT * FROM mst_membership_package WHERE id = ? AND is_active = 1 LIMIT 1', [body.packageId]);
+      const [pkg] = await attachPackageOutlets(myWaschenPool, pkgRows);
+      if (!pkg || !isDepositPackage(pkg) || Number(pkg.is_paid_deposit) === 1) {
+        return res.status(400).json({ success: false, message: 'Paket deposit tidak valid' });
+      }
+      if (!packageAvailableAt(pkg, cur.outlet_id)) {
+        return res.status(400).json({ success: false, message: 'Paket deposit ini tidak tersedia di outlet ini.' });
+      }
+      pkgId = pkg.id;
+      category = pkg.name;
+    }
+    const refs = body.refTransactions !== undefined ? parseRefs(body.refTransactions) : parseRefs(cur.ref_transactions);
+
+    // WHERE status = 'Pengajuan' → aman bila admin ACC bersamaan
+    const [r] = await myWaschenPool.query(
+      `UPDATE tr_deposit_request
+       SET package_id = ?, category = ?, amount = ?, reason = ?, ref_transactions = ?
+       WHERE id = ? AND status = 'Pengajuan'`,
+      [pkgId, category, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, id]
+    );
+    if (!r.affectedRows) return res.status(409).json({ success: false, message: 'Pengajuan sudah diproses admin — tidak bisa diubah' });
+    emitDashboardRefresh('deposit-request:updated', { outletId: cur.outlet_id, id });
+    return res.json({ success: true, message: 'Pengajuan deposit diperbarui' });
+  } catch (error) {
+    console.error('Error updateDepositRequest:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengubah pengajuan deposit' });
+  }
+};
+
+/** DELETE /api/memberships/deposit-requests/:id — hapus pengajuan yang BELUM di-ACC (saldo belum berubah). */
+export const deleteDepositRequest = async (req, res) => {
+  try {
+    const id = Number(req.params.id) || 0;
+    const [[cur]] = await myWaschenPool.query('SELECT id, outlet_id, status FROM tr_deposit_request WHERE id = ? LIMIT 1', [id]);
+    if (!cur) return res.status(404).json({ success: false, message: 'Pengajuan tidak ditemukan' });
+    const [r] = await myWaschenPool.query("DELETE FROM tr_deposit_request WHERE id = ? AND status = 'Pengajuan'", [id]);
+    if (!r.affectedRows) {
+      return res.status(409).json({ success: false, message: `Pengajuan sudah ${String(cur.status).toLowerCase()} admin — tidak bisa dihapus` });
+    }
+    emitDashboardRefresh('deposit-request:updated', { outletId: cur.outlet_id, id });
+    return res.json({ success: true, message: 'Pengajuan deposit dihapus' });
+  } catch (error) {
+    console.error('Error deleteDepositRequest:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menghapus pengajuan deposit' });
   }
 };
 
