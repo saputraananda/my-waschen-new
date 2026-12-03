@@ -7,6 +7,7 @@ import { getCutoffMonthKey, getCutoffRangeForMonth, formatDateKeyId } from '../.
 import { useRememberedState } from '../../../hooks/usePageMemory.js';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
+import { todayWibISO, toWibDateKey } from '../../../utils/wib.js';
 
 const authCfg = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
 
@@ -40,6 +41,7 @@ function EditRequestModal({ row, outletId, onClose, onSaved, showAlert }) {
   const [packageId, setPackageId] = useState(String(row.package_id || ''));
   const [amount, setAmount] = useState(formatRupiah(row.amount));
   const [reason, setReason] = useState(row.reason || '');
+  const [entryDate, setEntryDate] = useState(toWibDateKey(row.created_at) || todayWibISO());
   const [refs, setRefs] = useState(row.ref_transactions || []);
   const [notaSearch, setNotaSearch] = useState('');
   const [notaResults, setNotaResults] = useState([]);
@@ -64,7 +66,7 @@ function EditRequestModal({ row, outletId, onClose, onSaved, showAlert }) {
   }, [notaSearch]);
 
   const amountNum = parseRupiah(amount);
-  const canSave = amountNum > 0 && reason.trim() && !saving;
+  const canSave = amountNum > 0 && reason.trim() && entryDate && entryDate <= todayWibISO() && !saving;
 
   const save = async () => {
     if (!canSave) return;
@@ -74,6 +76,7 @@ function EditRequestModal({ row, outletId, onClose, onSaved, showAlert }) {
         packageId: packageId || undefined,
         amount: amountNum,
         reason: reason.trim(),
+        requestDate: entryDate,
         refTransactions: refs.map((r) => ({ id: r.id, order_no: r.order_no }))
       }, authCfg());
       showAlert({ title: 'Tersimpan', message: res.data?.message || 'Pengajuan diperbarui', type: 'success' });
@@ -104,6 +107,10 @@ function EditRequestModal({ row, outletId, onClose, onSaved, showAlert }) {
               {!packages.some((pk) => String(pk.id) === packageId) && <option value={packageId}>{row.category}</option>}
               {packages.map((pk) => <option key={pk.id} value={String(pk.id)}>{pk.name}</option>)}
             </select>
+          </label>
+          <label className="block">
+            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Tanggal Pengajuan</span>
+            <input type="date" value={entryDate} max={todayWibISO()} onChange={(e) => setEntryDate(e.target.value)} className={`${INPUT} mt-1 cursor-pointer`} />
           </label>
           <label className="block">
             <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Nominal</span>

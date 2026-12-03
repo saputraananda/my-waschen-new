@@ -468,6 +468,21 @@ const parseRefs = (value) => {
 };
 
 /**
+ * Tanggal pengajuan / deposit yang dipilih kasir (YYYY-MM-DD, WIB).
+ * Kosong / hari ini → null (pakai NOW()). Tanggal lain → tanggal itu + jam sekarang. Tidak boleh ke depan.
+ * @returns {{ error?: string, sql: string, params: any[] }}
+ */
+function resolveEntryDate(value) {
+  const v = String(value || '').trim();
+  if (!v || v === todayWibISO()) return { sql: 'NOW()', params: [], date: null };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00+07:00`).getTime())) {
+    return { error: 'Format tanggal tidak valid' };
+  }
+  if (v > todayWibISO()) return { error: 'Tanggal tidak boleh melebihi hari ini' };
+  return { sql: 'TIMESTAMP(?, CURTIME())', params: [v], date: v };
+}
+
+/**
  * POST /api/memberships/deposit-requests
  * Body: { customerId, packageId, outletId, amount, reason, refTransactions?: [{id, order_no}] }
  * Saldo BELUM bertambah — menunggu persetujuan admin di Alora SuperApp.
@@ -495,11 +510,13 @@ export const createDepositRequest = async (req, res) => {
 
     const refs = parseRefs(req.body?.refTransactions);
     const employeeId = Number(req.auth?.employeeId) || null;
+    const when = resolveEntryDate(req.body?.requestDate);
+    if (when.error) return res.status(400).json({ success: false, message: when.error });
     const [result] = await myWaschenPool.query(
       `INSERT INTO tr_deposit_request
-         (customer_id, outlet_id, package_id, category, amount, reason, ref_transactions, status, source, requested_by_employee_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Pengajuan', 'POS', ?)`,
-      [customerId, Number(outletId) || null, pkg.id, pkg.name, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, employeeId]
+         (customer_id, outlet_id, package_id, category, amount, reason, ref_transactions, status, source, requested_by_employee_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Pengajuan', 'POS', ?, ${when.sql})`,
+      [customerId, Number(outletId) || null, pkg.id, pkg.name, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, employeeId, ...when.params]
     );
     emitDashboardRefresh('deposit-request:updated', { outletId: Number(outletId) || null, id: result.insertId });
     return res.status(201).json({
@@ -585,13 +602,22 @@ export const updateDepositRequest = async (req, res) => {
       category = pkg.name;
     }
     const refs = body.refTransactions !== undefined ? parseRefs(body.refTransactions) : parseRefs(cur.ref_transactions);
+    // Ganti tanggal pengajuan: jam pengajuan aslinya dipertahankan
+    let dateSql = '';
+    const dateParams = [];
+    if (body.requestDate) {
+      const when = resolveEntryDate(body.requestDate);
+      if (when.error) return res.status(400).json({ success: false, message: when.error });
+      dateSql = ', created_at = TIMESTAMP(?, TIME(created_at))';
+      dateParams.push(when.date || todayWibISO());
+    }
 
     // WHERE status = 'Pengajuan' → aman bila admin ACC bersamaan
     const [r] = await myWaschenPool.query(
       `UPDATE tr_deposit_request
-       SET package_id = ?, category = ?, amount = ?, reason = ?, ref_transactions = ?
+       SET package_id = ?, category = ?, amount = ?, reason = ?, ref_transactions = ?${dateSql}
        WHERE id = ? AND status = 'Pengajuan'`,
-      [pkgId, category, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, id]
+      [pkgId, category, amt, why.slice(0, 2000), refs.length ? JSON.stringify(refs) : null, ...dateParams, id]
     );
     if (!r.affectedRows) return res.status(409).json({ success: false, message: 'Pengajuan sudah diproses admin — tidak bisa diubah' });
     emitDashboardRefresh('deposit-request:updated', { outletId: cur.outlet_id, id });
@@ -665,6 +691,8 @@ export const createPaidDeposit = async (req, res) => {
     if (!String(paymentMethod || '').trim()) return fail(400, 'Metode bayar wajib dipilih');
     if (isWalletMethod(paymentMethod)) return fail(400, 'Deposit tidak bisa dibayar dengan potong saldo.');
     if (!req.file) return fail(400, 'Bukti pembayaran wajib dilampirkan.');
+    const when = resolveEntryDate(req.body?.requestDate);
+    if (when.error) return fail(400, when.error);
 
     const [pkgRows] = await connection.query('SELECT * FROM mst_membership_package WHERE id = ? AND is_active = 1 LIMIT 1', [packageId]);
     const [pkg] = await attachPackageOutlets(connection, pkgRows);
@@ -680,7 +708,14 @@ export const createPaidDeposit = async (req, res) => {
     const before = parseFloat(cust.deposit_balance) || 0;
     const after = before + amt;
     await connection.query('UPDATE mst_customer SET deposit_balance = ?, updated_at = NOW() WHERE id = ?', [after, cust.id]);
+    // Tanggal deposit dipilih kasir (default sekarang)
+    let createdAt;
+    if (when.date) {
+      const [[t]] = await connection.query('SELECT TIMESTAMP(?, CURTIME()) AS t', [when.date]);
+      createdAt = t.t;
+    }
     const dep = await insertDepositMutation(connection, {
+      ...(createdAt ? { created_at: createdAt } : {}),
       customer_id: cust.id,
       order_id: null,
       outlet_id: Number(outletId) || null,

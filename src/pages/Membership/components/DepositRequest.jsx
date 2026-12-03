@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { Search, X, Send, Wallet, FileText, Loader2, Paperclip } from 'lucide-react';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
+import { todayWibISO } from '../../../utils/wib.js';
 
 const authCfg = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
 
@@ -22,6 +23,8 @@ export default function DepositRequest({ showToast }) {
   const [notaResults, setNotaResults] = useState([]);
   const [refs, setRefs] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  // Tanggal pengajuan (default hari ini, tidak boleh ke depan)
+  const [entryDate, setEntryDate] = useState(todayWibISO());
   // Deposit berbayar (paket "Deposit"): metode bayar + bukti wajib, saldo langsung masuk tanpa ACC
   const [payMethods, setPayMethods] = useState([]);
   const [payMethod, setPayMethod] = useState('');
@@ -79,6 +82,7 @@ export default function DepositRequest({ showToast }) {
 
   const resetForm = () => {
     setCustomer(null); setCustSearch(''); setAmount(''); setReason(''); setRefs([]); setNotaSearch(''); setPayMethod(''); setProof(null);
+    setEntryDate(todayWibISO());
   };
 
   const submit = async (e) => {
@@ -86,6 +90,7 @@ export default function DepositRequest({ showToast }) {
     if (!customer) return showToast('Customer Belum Dipilih', 'Cari dan pilih customer dulu.', 'error');
     if (!selectedPackage) return showToast('Paket Deposit Kosong', 'Belum ada paket deposit aktif. Hubungi admin.', 'error');
     if (amountNum <= 0) return showToast('Nominal Tidak Valid', 'Isi nominal deposit.', 'error');
+    if (!entryDate || entryDate > todayWibISO()) return showToast('Tanggal Tidak Valid', 'Tanggal tidak boleh kosong atau melebihi hari ini.', 'error');
     if (isPaid) {
       if (!payMethod) return showToast('Metode Bayar Kosong', 'Pilih metode bayar.', 'error');
       if (!proof) return showToast('Bukti Bayar Kosong', 'Bukti bayar wajib dilampirkan.', 'error');
@@ -97,6 +102,7 @@ export default function DepositRequest({ showToast }) {
         fd.append('outletId', Number(outletId) || '');
         fd.append('amount', amountNum);
         fd.append('paymentMethod', payMethod);
+        fd.append('requestDate', entryDate);
         if (reason.trim()) fd.append('notes', reason.trim());
         fd.append('proof', proof);
         const res = await axios.post('/api/memberships/deposit-paid', fd, authCfg());
@@ -118,6 +124,7 @@ export default function DepositRequest({ showToast }) {
         outletId: Number(outletId) || null,
         amount: amountNum,
         reason: reason.trim(),
+        requestDate: entryDate,
         refTransactions: refs.map((r) => ({ id: r.id, order_no: r.order_no }))
       }, authCfg());
       showToast('Pengajuan Terkirim', res.data?.message || 'Menunggu persetujuan admin.');
@@ -141,8 +148,9 @@ export default function DepositRequest({ showToast }) {
           </p>
         </div>
 
-        {/* 1. Customer */}
-        <div className="flex flex-col gap-2">
+        {/* 1. Customer & 2. Tanggal */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="flex flex-col gap-2 sm:col-span-2 min-w-0">
           <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">1. Customer</span>
           {customer ? (
             <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#5f1340]/20 bg-[#5f1340]/[0.03] px-4 py-3">
@@ -176,11 +184,22 @@ export default function DepositRequest({ showToast }) {
             </div>
           )}
         </div>
+        <label className="flex flex-col gap-2">
+          <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">2. {isPaid ? 'Tanggal Deposit' : 'Tanggal Pengajuan'}</span>
+          <input
+            type="date"
+            value={entryDate}
+            max={todayWibISO()}
+            onChange={(e) => setEntryDate(e.target.value)}
+            className="w-full px-4 py-3 border border-[#e0e0e0] rounded-xl bg-white text-xs font-black outline-none focus:border-[#5f1340] cursor-pointer"
+          />
+        </label>
+        </div>
 
-        {/* 2. Kategori & nominal */}
+        {/* 3. Kategori & nominal */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="flex flex-col gap-2">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">2. Kategori Deposit</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">3. Kategori Deposit</span>
             <select
               value={packageId}
               onChange={(e) => setPackageId(e.target.value)}
@@ -192,7 +211,7 @@ export default function DepositRequest({ showToast }) {
             </select>
           </label>
           <label className="flex flex-col gap-2">
-            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">3. Nominal Deposit</span>
+            <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">4. Nominal Deposit</span>
             <input
               inputMode="numeric"
               value={amount}
@@ -205,7 +224,7 @@ export default function DepositRequest({ showToast }) {
 
         {/* 4. Alasan */}
         <label className="flex flex-col gap-2">
-          <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">4. {isPaid ? 'Catatan (opsional)' : 'Alasan *'}</span>
+          <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">5. {isPaid ? 'Catatan (opsional)' : 'Alasan *'}</span>
           <textarea
             rows={3}
             value={reason}
@@ -219,7 +238,7 @@ export default function DepositRequest({ showToast }) {
         {isPaid && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-2">
-              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">5. Metode Bayar *</span>
+              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">6. Metode Bayar *</span>
               <select
                 value={payMethod}
                 onChange={(e) => setPayMethod(e.target.value)}
@@ -237,7 +256,7 @@ export default function DepositRequest({ showToast }) {
               </select>
             </label>
             <div className="flex flex-col gap-2">
-              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">6. Bukti Bayar *</span>
+              <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">7. Bukti Bayar *</span>
               <label className="flex items-center gap-2 px-4 py-3 border border-dashed border-[#c9c9c9] rounded-xl text-xs font-bold text-slate-600 cursor-pointer hover:bg-[#f8f8f8]">
                 <Paperclip className="h-4 w-4 shrink-0" />
                 <span className="truncate">{proof ? proof.name : 'Pilih foto / PDF'}</span>
@@ -250,7 +269,7 @@ export default function DepositRequest({ showToast }) {
         {/* 5. Nota referensi (opsional) — hanya deposit gratis (Kompensasi dll) */}
         {!isPaid && (
         <div className="flex flex-col gap-2">
-          <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">5. Nota Referensi (opsional, bisa lebih dari satu)</span>
+          <span className="text-[10px] font-black text-[#5f1340] uppercase tracking-wider">6. Nota Referensi (opsional, bisa lebih dari satu)</span>
           {refs.length > 0 && (
             <div className="flex flex-col gap-1.5">
               {refs.map((r) => (
