@@ -1,16 +1,15 @@
 import { myWaschenPool } from '../db/pool.js';
 
 /**
- * Saldo laci petty cash per shift.
+ * Petty cash = buku kas sederhana per outlet (keputusan user 2026-12-04: "hanya pencatatan uang masuk
+ * dan keluar, jangan ribet").
  *
- * Kas Masuk selalu menambah laci; Kas Keluar hanya Petty Cash (Central Cash tidak mengurangi laci).
- * Keluar dihitung sejak Pengajuan (uang sudah keluar); Ditolak tidak dihitung.
+ *   Saldo = Σ Kas Masuk (Disetujui) − Σ Kas Keluar Petty Cash (Pengajuan + Disetujui)
  *
- * Mutasi sebuah shift ditentukan dari TANGGAL TRANSAKSI (rentang shift), bukan shift_id:
- * pengeluaran yang diinput belakangan dengan tanggal mundur milik shift tanggal itu, sehingga
- * tidak memotong laci shift yang sedang buka (dulu terpotong dua kali).
- *
- * Saldo boleh minus (minus = laci berutang, dibawa ke shift berikutnya seperti di sheet manual).
+ * - Dihitung dari SELURUH catatan outlet, tidak dipotong per shift; tanggal mundur hanya mengatur urutan.
+ * - Kas Keluar Central Cash tidak mengurangi saldo; Ditolak tidak dihitung.
+ * - Saldo awal outlet dicatat sebagai Kas Masuk biasa (mis. "Saldo awal").
+ * - Angka petty di shift (initial/actual_petty_cash) hanya potret saldo buku kas saat open/close.
  */
 export const PETTY_BALANCE_ROW_SQL = "(type = 'Masuk' OR COALESCE(is_petty_cash, 1) = 1)";
 const APPROVED_STATUS = 'Disetujui';
@@ -18,59 +17,34 @@ const PENDING_STATUS = 'Pengajuan';
 
 const num = (v) => parseFloat(v) || 0;
 
-/** Jumlah mutasi petty cash outlet di rentang [from, to) — to null = sampai sekarang. */
-async function sumPettyWindow(connection, outletId, from, to) {
-  const params = [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, outletId, from];
-  let range = 'transaction_date >= ?';
-  if (to) {
-    range += ' AND transaction_date < ?';
-    params.push(to);
+/** Saldo buku kas outlet sampai sebelum `before` (null = semua catatan). */
+export async function getLedgerBalance(outletId, connection = myWaschenPool, before = null) {
+  const oid = parseInt(outletId, 10);
+  if (!oid) return 0;
+  const params = [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid];
+  let range = '';
+  if (before) {
+    range = ' AND transaction_date < ?';
+    params.push(before);
   }
   const [[row]] = await connection.query(
-    `SELECT
-       COALESCE(SUM(CASE WHEN type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS approved_in,
-       COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
-       COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out
+    `SELECT COALESCE(SUM(CASE
+       WHEN type = 'Masuk'  AND status = ? THEN amount
+       WHEN type = 'Keluar' AND status IN (?, ?) THEN -amount
+       ELSE 0 END), 0) AS bal
      FROM tr_petty_cash
-     WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL} AND ${range}`,
+     WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL}${range}`,
     params
   );
-  return {
-    approvedIn: num(row?.approved_in),
-    approvedOut: num(row?.approved_out),
-    pendingOut: num(row?.pending_out)
-  };
+  return num(row?.bal);
 }
 
 /**
- * Modal petty cash efektif shift. Closing lama memaksa saldo minus menjadi 0, sehingga shift
- * berikutnya mulai dari 0 padahal laci minus. Bila modal shift = hasil carry closing sebelumnya
- * (previous == initial), closing sebelumnya tersimpan 0, dan hitungan sistem shift sebelumnya
- * ternyata minus → pakai angka minus itu.
- */
-async function getEffectiveOpening(connection, shift) {
-  const initial = num(shift.initial_petty_cash);
-  const carried = num(shift.previous_petty_cash) === initial;
-  if (!carried || initial !== 0) return initial;
-
-  const [[prev]] = await connection.query(
-    `SELECT id, opened_at, initial_petty_cash, actual_petty_cash
-     FROM tr_cashier_shift
-     WHERE outlet_id = ? AND status = 'Closed' AND opened_at < ?
-     ORDER BY opened_at DESC, id DESC LIMIT 1`,
-    [shift.outlet_id, shift.opened_at]
-  );
-  if (!prev || num(prev.actual_petty_cash) !== 0) return initial;
-
-  const m = await sumPettyWindow(connection, shift.outlet_id, prev.opened_at, shift.opened_at);
-  const prevEnding = num(prev.initial_petty_cash) + m.approvedIn - m.approvedOut - m.pendingOut;
-  return prevEnding < 0 ? prevEnding : initial;
-}
-
-/**
- * Ringkasan laci untuk shift tertentu (opsi `shift`) atau shift yang sedang buka di outlet.
- * Opsi `until`: batas akhir rentang (mis. jam auto-close).
- * Outlet tanpa shift terbuka: mutasi tanpa shift_id (perilaku lama).
+ * Ringkasan buku kas untuk shift tertentu (opsi `shift`) atau shift yang sedang buka di outlet.
+ * - initialPettyCash: saldo buku kas sebelum shift dibuka
+ * - approvedIn/approvedOut/pendingOut: mutasi bertanggal sejak shift dibuka (s.d. `until`)
+ * - drawerBalance: saldo buku kas sekarang (atau s.d. `until`)
+ * Tanpa shift: saldo seluruh catatan.
  */
 export async function getDrawerSummary(outletId, connection = myWaschenPool, { shift: forcedShift = null, until = null } = {}) {
   const oid = parseInt(outletId, 10);
@@ -80,41 +54,46 @@ export async function getDrawerSummary(outletId, connection = myWaschenPool, { s
   let shift = forcedShift;
   if (!shift) {
     const [rows] = await connection.query(
-      `SELECT id, outlet_id, opened_at, initial_petty_cash, previous_petty_cash
-       FROM tr_cashier_shift WHERE outlet_id = ? AND status = 'Open'
-       ORDER BY id DESC LIMIT 1`,
+      `SELECT id, outlet_id, opened_at FROM tr_cashier_shift
+       WHERE outlet_id = ? AND status = 'Open' ORDER BY id DESC LIMIT 1`,
       [oid]
     );
     shift = rows[0] || null;
   }
 
-  let initialPettyCash = 0;
-  let m;
-  if (shift) {
-    initialPettyCash = await getEffectiveOpening(connection, { ...shift, outlet_id: shift.outlet_id || oid });
-    m = await sumPettyWindow(connection, oid, shift.opened_at, until);
-  } else {
-    const [[row]] = await connection.query(
-      `SELECT
-         COALESCE(SUM(CASE WHEN type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS approved_in,
-         COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
-         COALESCE(SUM(CASE WHEN type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out
-       FROM tr_petty_cash
-       WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL} AND shift_id IS NULL`,
-      [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid]
-    );
-    m = { approvedIn: num(row?.approved_in), approvedOut: num(row?.approved_out), pendingOut: num(row?.pending_out) };
+  const from = shift?.opened_at || '1970-01-01 00:00:00';
+  const params = [from, APPROVED_STATUS, from, APPROVED_STATUS, from, PENDING_STATUS, from, APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid];
+  let range = '';
+  if (until) {
+    range = ' AND transaction_date < ?';
+    params.push(until);
   }
+  const [[row]] = await connection.query(
+    `SELECT
+       COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS approved_in,
+       COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
+       COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out,
+       COALESCE(SUM(CASE WHEN transaction_date < ? AND (
+         (type = 'Masuk' AND status = ?) OR (type = 'Keluar' AND status IN (?, ?))
+       ) THEN (CASE WHEN type = 'Masuk' THEN amount ELSE -amount END) ELSE 0 END), 0) AS opening
+     FROM tr_petty_cash
+     WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL}${range}`,
+    params
+  );
 
-  const approvedBalance = initialPettyCash + m.approvedIn - m.approvedOut;
+  const initialPettyCash = num(row?.opening);
+  const approvedIn = num(row?.approved_in);
+  const approvedOut = num(row?.approved_out);
+  const pendingOut = num(row?.pending_out);
+  const approvedBalance = initialPettyCash + approvedIn - approvedOut;
   return {
     shiftId: shift?.id || null,
     initialPettyCash,
-    approvedIn: m.approvedIn,
-    approvedOut: m.approvedOut,
-    pendingOut: m.pendingOut,
+    approvedIn,
+    approvedOut,
+    pendingOut,
     approvedBalance,
-    drawerBalance: approvedBalance - m.pendingOut
+    drawerBalance: approvedBalance - pendingOut
   };
 }
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { formatRupiah, parseRupiah, formatSignedRupiah, parseSignedRupiah } from '../../utils/FormatRupiah.js';
+import { formatRupiah, parseRupiah, formatSignedRupiah } from '../../utils/FormatRupiah.js';
 import { Wallet, AlertTriangle, X, Banknote, ChevronRight } from 'lucide-react';
 
 export default function OpenShiftModal({
@@ -16,7 +16,6 @@ export default function OpenShiftModal({
   const [previousCash, setPreviousCash] = useState(0);
   const [previousPettyCash, setPreviousPettyCash] = useState(0);
   const [cashInput, setCashInput] = useState('');
-  const [pettyInput, setPettyInput] = useState('');
   const [showReasonModal, setShowReasonModal] = useState(false);
   const [imbalanceReason, setImbalanceReason] = useState('');
   const [error, setError] = useState('');
@@ -48,7 +47,6 @@ export default function OpenShiftModal({
           setPreviousCash(prevCash);
           setPreviousPettyCash(prevPetty);
           setCashInput(formatRupiah(String(Math.round(prevCash))));
-          setPettyInput(formatSignedRupiah(Math.round(prevPetty)));
         }
       } catch (err) {
         console.error(err);
@@ -61,8 +59,8 @@ export default function OpenShiftModal({
   }, [outletId]);
 
   const cashNum = parseRupiah(cashInput);
-  const pettyNum = parseSignedRupiah(pettyInput);
-  const isImbalanced = cashNum !== previousCash || pettyNum !== previousPettyCash;
+  // Petty cash tidak diisi: mengikuti saldo buku kas outlet (Kas Masuk − Kas Keluar)
+  const isImbalanced = cashNum !== previousCash;
 
   const doOpen = async (reason) => {
     setSubmitting(true);
@@ -72,7 +70,6 @@ export default function OpenShiftModal({
         outletId: parseInt(outletId) || 2,
         cashierEmployeeId: parseInt(employeeId),
         initialCash: cashNum,
-        initialPettyCash: pettyNum,
         previousCash,
         previousPettyCash,
         openImbalanceReason: reason || null
@@ -179,23 +176,13 @@ export default function OpenShiftModal({
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
                   Riwayat Closing Sebelumnya (tidak bisa diedit)
                 </span>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-1">Cash Modal Kemarin</label>
-                    <input
-                      disabled
-                      value={formatRupiah(String(Math.round(previousCash)))}
-                      className="w-full px-3 py-2 bg-slate-100 border border-[#e0e0e0] rounded-xl font-black text-slate-500 cursor-not-allowed"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 block mb-1">Petty Cash Kemarin</label>
-                    <input
-                      disabled
-                      value={formatSignedRupiah(Math.round(previousPettyCash))}
-                      className="w-full px-3 py-2 bg-slate-100 border border-[#e0e0e0] rounded-xl font-black text-slate-500 cursor-not-allowed"
-                    />
-                  </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">Cash Modal Kemarin</label>
+                  <input
+                    disabled
+                    value={formatRupiah(String(Math.round(previousCash)))}
+                    className="w-full px-3 py-2 bg-slate-100 border border-[#e0e0e0] rounded-xl font-black text-slate-500 cursor-not-allowed"
+                  />
                 </div>
               </div>
 
@@ -212,15 +199,13 @@ export default function OpenShiftModal({
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Petty Cash Hari Ini *</label>
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Saldo Petty Cash</label>
                   <input
-                    required
-                    type="text"
-                    value={pettyInput}
-                    onChange={(e) => setPettyInput(formatSignedRupiah(e.target.value))}
-                    className="w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl font-black text-sm text-[#5f1340] outline-none focus:border-[#5f1340]"
-                    placeholder="Contoh : 0"
+                    disabled
+                    value={formatSignedRupiah(Math.round(previousPettyCash))}
+                    className="w-full px-3 py-2.5 bg-slate-100 border border-[#e0e0e0] rounded-xl font-black text-sm text-slate-600 cursor-not-allowed"
                   />
+                  <p className="text-[9px] text-slate-400 mt-1">Otomatis dari Kas Masuk − Kas Keluar</p>
                 </div>
               </div>
 
@@ -268,7 +253,7 @@ export default function OpenShiftModal({
             </div>
             <div className="p-5 space-y-3 text-xs">
               <p className="text-slate-600 font-medium">
-                Cash Modal / Petty Cash tidak sama dengan closing sebelumnya. Jelaskan alasannya:
+                Cash Modal tidak sama dengan closing sebelumnya. Jelaskan alasannya:
               </p>
               <textarea
                 rows={3}

@@ -8,7 +8,7 @@ import { getEmployeeNames, formatEmployeeLabel } from '../utils/employeeNames.js
 import { getShiftPaymentFrom, getShiftRevenue } from '../utils/revenue.js';
 import { findEmployeeIdByPin, getManagementEmployee } from '../utils/employeePin.js';
 import { todayWibISO, formatWibWeekdayUpper, formatWibDateLong } from '../utils/wib.js';
-import { getDrawerSummary } from '../utils/pettyDrawer.js';
+import { getDrawerSummary, getLedgerBalance } from '../utils/pettyDrawer.js';
 
 const formatRp = (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
 
@@ -35,7 +35,7 @@ const enrichShiftRow = async (row) => {
   };
 };
 
-export const buildReportText = async ({ outletId, shift, revenue, pettyExpenses, salesCashExpenses, declaredTunai, declaredNonTunai }) => {
+export const buildReportText = async ({ outletId, shift, revenue, pettyExpenses, pettyIncome = 0, salesCashExpenses, declaredTunai, declaredNonTunai }) => {
   let outletName = `Outlet #${outletId}`;
   try {
     const [rows] = await myWaschenPool.query(
@@ -112,7 +112,8 @@ ${methodLines}
 TOTAL          : ${formatRp(total)}
 ${nonRevenueLine}
 PETTY CASH     : ${formatRp(shift.initial_petty_cash || 0)}
-
+${(Number(pettyIncome) || 0) > 0 ? `KAS MASUK PETTY CASH : ${formatRp(pettyIncome)}
+` : ''}
 PENGELUARAN            : ${formatRp(salesCashOut)}
 (menggunakan sales cash)
 PENGELUARAN            : ${formatRp(pettyOut)}
@@ -197,7 +198,7 @@ export async function autoCloseStaleShifts(outletId = null) {
       const closedShift = { ...shift, closed_at: closedAt };
       const rev = await getShiftRevenue(closedShift);
 
-      // Petty cash sistem: modal + kas masuk − pengeluaran (rentang tanggal shift). Boleh minus.
+      // Petty cash = saldo buku kas outlet s.d. jam tutup (boleh minus).
       const drawer = await getDrawerSummary(shift.outlet_id, myWaschenPool, { shift, until: closedAt });
       const pettyOut = drawer.approvedOut + drawer.pendingOut;
       const expected = parseFloat(shift.expected_cash ?? shift.initial_cash) || 0;
@@ -205,9 +206,10 @@ export async function autoCloseStaleShifts(outletId = null) {
 
       const reportText = await buildReportText({
         outletId: shift.outlet_id,
-        shift: { ...closedShift, actual_cash: expected, actual_petty_cash: petty },
+        shift: { ...closedShift, actual_cash: expected, initial_petty_cash: drawer.initialPettyCash, actual_petty_cash: petty },
         revenue: rev,
         pettyExpenses: pettyOut,
+        pettyIncome: drawer.approvedIn,
         salesCashExpenses: 0
       });
 
@@ -216,6 +218,7 @@ export async function autoCloseStaleShifts(outletId = null) {
            closed_at = ?,
            closed_by_employee_id = NULL,
            actual_cash = ?,
+           initial_petty_cash = ?,
            actual_petty_cash = ?,
            declared_revenue = ?,
            system_cash_revenue = ?,
@@ -228,7 +231,7 @@ export async function autoCloseStaleShifts(outletId = null) {
            status = 'Closed',
            updated_at = NOW()
          WHERE id = ? AND status = 'Open'`,
-        [closedAt, expected, petty, rev.total, rev.total, pettyOut, expected,
+        [closedAt, expected, drawer.initialPettyCash, petty, rev.total, rev.total, pettyOut, expected,
           AUTO_CLOSE_NOTE, reportText, shift.id]
       );
       if (!upd.affectedRows) continue; // sudah ditutup proses lain
@@ -308,19 +311,21 @@ export const getPreviousClosing = async (req, res) => {
     );
 
     const prev = rows[0] || null;
+    // Petty cash = saldo buku kas outlet sekarang (bukan angka closing yang diketik)
+    const pettyBalance = await getLedgerBalance(outletId);
     return res.status(200).json({
       success: true,
       data: prev
         ? {
             previousCash: parseFloat(prev.actual_cash ?? prev.initial_cash) || 0,
-            previousPettyCash: parseFloat(prev.actual_petty_cash ?? prev.initial_petty_cash) || 0,
+            previousPettyCash: pettyBalance,
             closedAt: prev.closed_at,
             shiftNumber: prev.shift_number,
             closeType: prev.close_type
           }
         : {
             previousCash: 0,
-            previousPettyCash: 0,
+            previousPettyCash: pettyBalance,
             closedAt: null,
             shiftNumber: null,
             closeType: null
@@ -342,9 +347,7 @@ export const openShift = async (req, res) => {
       cashierEmployeeId,
       shiftNumber,
       initialCash,
-      initialPettyCash,
       previousCash,
-      previousPettyCash,
       openImbalanceReason
     } = req.body;
 
@@ -383,10 +386,11 @@ export const openShift = async (req, res) => {
     }
 
     const cash = parseFloat(initialCash) || 0;
-    const petty = parseFloat(initialPettyCash) || 0;
+    // Petty cash tidak diketik: potret saldo buku kas outlet saat shift dibuka
+    const petty = await getLedgerBalance(oid);
     const prevCash = parseFloat(previousCash) || 0;
-    const prevPetty = parseFloat(previousPettyCash) || 0;
-    const imbalanced = cash !== prevCash || petty !== prevPetty;
+    const prevPetty = petty;
+    const imbalanced = cash !== prevCash;
 
     if (imbalanced && !(openImbalanceReason || '').trim()) {
       return res.status(400).json({
@@ -848,7 +852,7 @@ export const closeShift = async (req, res) => {
       actual_cash: cash,
       actual_petty_cash: petty,
       declared_revenue: revenue,
-      initial_petty_cash: shift.initial_petty_cash
+      initial_petty_cash: drawer.initialPettyCash
     };
 
     const reportText = await buildReportText({
@@ -856,6 +860,7 @@ export const closeShift = async (req, res) => {
       shift: closedShiftPreview,
       revenue: shiftRevenue,
       pettyExpenses: pettyOut,
+      pettyIncome: drawer.approvedIn,
       salesCashExpenses: 0,
       declaredTunai: hasSplit ? revenueTunai : undefined,
       declaredNonTunai: hasSplit ? revenueNonTunai : undefined
@@ -868,6 +873,7 @@ export const closeShift = async (req, res) => {
          closed_at = NOW(),
          closed_by_employee_id = ?,
          actual_cash = ?,
+         initial_petty_cash = ?,
          actual_petty_cash = ?,
          declared_revenue = ?,
          system_cash_revenue = ?,
@@ -883,6 +889,7 @@ export const closeShift = async (req, res) => {
       [
         closedById,
         cash,
+        drawer.initialPettyCash,
         petty,
         revenue,
         systemRevenue,

@@ -112,7 +112,7 @@ export default function ResumeShiftModal({
               </span>
             </div>
             <div className="p-3 bg-white border border-[#e0e0e0] rounded-xl">
-              <span className="text-[10px] font-bold text-slate-500 block mb-1">Petty Cash Awal</span>
+              <span className="text-[10px] font-bold text-slate-500 block mb-1">Saldo Petty Cash Awal</span>
               <span className="text-sm font-black text-[#5f1340]">
                 {formatRupiah(String(Math.round(parseFloat(shift?.initial_petty_cash) || 0)))}
               </span>

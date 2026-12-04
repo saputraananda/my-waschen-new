@@ -197,8 +197,8 @@ export default function DashboardPettyCash({
   const [reviewingId, setReviewingId] = useState(null);
   const [detailLog, setDetailLog] = useState(null);
 
-  // Uang di laci = posisi laci SAAT INI (shift yang sedang buka, dihitung server): sudah dikurangi
-  // pengeluaran yang masih Pengajuan; bila ditolak admin, otomatis kembali.
+  // Saldo = buku kas outlet (Kas Masuk − Kas Keluar Petty Cash, termasuk yang masih Pengajuan;
+  // bila ditolak admin, otomatis kembali). Dihitung server dari seluruh catatan.
   const netCashInDrawer = Number.isFinite(currentBalance)
     ? currentBalance
     : initialPettyCashFloat + (drawerMeta?.approvedIn || 0) - (drawerMeta?.approvedOut || 0);
@@ -287,7 +287,7 @@ export default function DashboardPettyCash({
         <div className="col-span-2 lg:col-span-4 xl:col-span-1 bg-gradient-to-tr from-[#420a2c] to-[#5f1340] text-white rounded-2xl p-4 sm:p-5 shadow-md flex flex-col justify-between">
           <span className="text-[10px] uppercase font-bold tracking-widest text-rose-200 block">Uang Tunai Di Laci</span>
           <span className="text-2xl font-black block mt-1.5 sm:mt-2 text-amber-300 tabular-nums">Rp {netCashInDrawer.toLocaleString('id-ID')}</span>
-          <span className="text-[10px] text-rose-100/80 block mt-1.5 sm:mt-2 font-medium truncate">Saat ini · Laci Shift ({activeOutletName})</span>
+          <span className="text-[10px] text-rose-100/80 block mt-1.5 sm:mt-2 font-medium truncate">Saldo buku kas · {activeOutletName}</span>
         </div>
 
         <div className="min-w-0 bg-white border border-[#e0e0e0] rounded-2xl p-3.5 sm:p-5 shadow-xs">
