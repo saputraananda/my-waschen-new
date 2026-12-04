@@ -1069,6 +1069,83 @@ export const getTransactionDetail = async (req, res) => {
     const smartlinkByDetail = groupSmartlinkWork(items, smartlinkRows, (eid) => workerNames.get(eid) || null);
     const byTime = (a, b) => new Date(a.completed_at || a.created_at || 0) - new Date(b.completed_at || b.created_at || 0);
     const photosByDetail = await loadItemPhotos((sql, params) => myWaschenPool.query(sql, params), items);
+
+    // Rincian kiloan (sama dengan SuperApp): jumlah per plastik tiap tahap, jenis pakaian per plastik,
+    // dan ceklis jenis pakaian Tim Setrika / Packing. Tabel belum ada → dilewati.
+    const safeRows = async (sql, params) => {
+      try {
+        const [rows] = await myWaschenPool.query(sql, params);
+        return rows;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+        throw err;
+      }
+    };
+    const progressIds = progressRows.map((p) => p.id);
+    const [bagRows, kgRows, checkRows] = await Promise.all([
+      safeRows(
+        `SELECT b.transaction_detail_id, b.bag_no, b.qty_pcs, p.id AS progress_id, p.stage, p.employee_name, p.employee_id, p.completed_at
+         FROM tr_item_bag_detail b
+         JOIN tr_item_progress p ON p.id = b.progress_id
+         WHERE p.transaction_id = ?
+         ORDER BY FIELD(p.stage, 'frontliner', 'washing', 'ironing'), p.id ASC, b.bag_no ASC`,
+        [order.id]
+      ),
+      // Versi rincian jenis pakaian terbaru per item saja
+      safeRows(
+        `SELECT k.transaction_detail_id, k.bag_no, k.item_name, k.qty_pcs, p.stage AS kg_stage, p.employee_name AS kg_employee_name, p.employee_id AS kg_employee_id
+         FROM tr_item_kg_detail k
+         JOIN tr_transaction_detail d ON d.id = k.transaction_detail_id
+         LEFT JOIN tr_item_progress p ON p.id = k.progress_id
+         WHERE d.transaction_id = ?
+           AND k.progress_id = (
+             SELECT MAX(k2.progress_id) FROM tr_item_kg_detail k2
+             WHERE k2.transaction_detail_id = k.transaction_detail_id
+           )
+         ORDER BY k.bag_no ASC, k.id ASC`,
+        [order.id]
+      ),
+      progressIds.length
+        ? safeRows(
+            `SELECT progress_id, item_name, expected_qty, actual_qty, is_match
+             FROM tr_item_kg_check WHERE progress_id IN (?) ORDER BY id ASC`,
+            [progressIds]
+          )
+        : Promise.resolve([])
+    ]);
+    const nameOf = (name, eid) => name || workerNames.get(Number(eid)) || null;
+    const bagsByDetail = {};
+    for (const b of bagRows) {
+      const stages = (bagsByDetail[b.transaction_detail_id] ||= {});
+      // Urut p.id ASC → QC ulang per tahap menggantikan yang lama
+      if (stages[b.stage]?.progress_id !== b.progress_id) {
+        stages[b.stage] = {
+          progress_id: b.progress_id, stage: b.stage, stage_label: PROGRESS_LABELS[b.stage] || b.stage,
+          employee_name: nameOf(b.employee_name, b.employee_id), completed_at: b.completed_at, bags: []
+        };
+      }
+      stages[b.stage].bags.push({ bag_no: Number(b.bag_no), qty_pcs: Number(b.qty_pcs) || 0 });
+    }
+    const kgByDetail = {};
+    for (const k of kgRows) {
+      (kgByDetail[k.transaction_detail_id] ||= []).push({
+        bag_no: Number(k.bag_no),
+        item_name: k.item_name,
+        qty_pcs: Number(k.qty_pcs) || 0,
+        source_stage: k.kg_stage || null,
+        source_employee_name: nameOf(k.kg_employee_name, k.kg_employee_id)
+      });
+    }
+    const checksByProgress = {};
+    for (const c of checkRows) {
+      (checksByProgress[c.progress_id] ||= []).push({
+        item_name: c.item_name,
+        expected_qty: Number(c.expected_qty),
+        actual_qty: Number(c.actual_qty),
+        is_match: Number(c.is_match) === 1
+      });
+    }
+
     for (const it of items) {
       it.photos = photosByDetail[it.id] || [];
       const progress = progressRows
@@ -1078,9 +1155,12 @@ export const getTransactionDetail = async (req, res) => {
           source: 'pos',
           stage_label: PROGRESS_LABELS[p.stage] || p.stage,
           employee_name: p.employee_name || workerNames.get(Number(p.employee_id)) || null,
-          completed_at: p.completed_at || p.created_at
+          completed_at: p.completed_at || p.created_at,
+          kg_checks: checksByProgress[p.id] || []
         }));
       it.workers = [...(smartlinkByDetail[it.id] || []), ...progress].sort(byTime);
+      it.bag_history = Object.values(bagsByDetail[it.id] || {});
+      it.kg_items = kgByDetail[it.id] || [];
     }
 
     order.items = items;

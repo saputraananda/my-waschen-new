@@ -21,6 +21,7 @@ import ItemPhotosField from '../../../components/ItemPhotosField.jsx';
 import ChangeFulfillmentModal from '../../../components/ChangeFulfillmentModal.jsx';
 import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import CleanoxItemsPanel from './CleanoxItemsPanel.jsx';
+import { KiloanRincian, KgCheckList } from './KiloanRincian.jsx';
 import WhatsAppPhoneLink from '../../../components/WhatsAppPhoneLink.jsx';
 import { getNotaPricing, isExpressRow, itemExtrasFromRow, orderExtrasFromRow, itemParfumeLabel, hasItemParfume } from '../../../utils/notaPricing.js';
 import { paymentProofOptional } from '../../../utils/authSession.js';
@@ -204,6 +205,8 @@ export default function DetailTransaction() {
       : (it.photo_url ? [{ id: `legacy-${it.id}`, photo_url: it.photo_url }] : [])
     ).map((p) => ({ id: p.id, url: p.photo_url })),
     workers: Array.isArray(it.workers) ? it.workers : [],
+    bagHistory: Array.isArray(it.bag_history) ? it.bag_history : [],
+    kgItems: Array.isArray(it.kg_items) ? it.kg_items : [],
     ...itemExtrasFromRow(it),
     fulfillmentType: it.fulfillment_type || (orderIsDelivery ? 'Delivery_Kurir' : 'Ambil_Di_Outlet')
   }));
@@ -1337,6 +1340,9 @@ export default function DetailTransaction() {
                             <p className="mt-3 px-1 text-[11px] font-semibold text-slate-400">{noteText}</p>
                           )}
 
+                          {/* Rincian kiloan: jumlah per plastik tiap tahap + jenis pakaian per plastik */}
+                          <KiloanRincian bagHistory={it.bagHistory} kgItems={it.kgItems} />
+
                           {/* Alur pengerjaan: QC produksi + riwayat Smartlink */}
                           <div className="mt-3">
                             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
@@ -1380,6 +1386,7 @@ export default function DetailTransaction() {
                                         </span>
                                       </div>
                                       {w.notes && <p className="mt-0.5 text-[10px] text-slate-500">{w.notes}</p>}
+                                      <KgCheckList checks={w.kg_checks} />
                                     </li>
                                   );
                                 })}
