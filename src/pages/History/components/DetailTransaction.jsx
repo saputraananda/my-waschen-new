@@ -21,6 +21,7 @@ import ItemPhotosField from '../../../components/ItemPhotosField.jsx';
 import ChangeFulfillmentModal from '../../../components/ChangeFulfillmentModal.jsx';
 import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import CleanoxItemsPanel from './CleanoxItemsPanel.jsx';
+import { ProductionOutletBadge, ProductionOutletNote, ProductionOutletSummary } from './ProductionOutletNote';
 import { KiloanRincian, KgCheckList } from './KiloanRincian.jsx';
 import WhatsAppPhoneLink from '../../../components/WhatsAppPhoneLink.jsx';
 import { getNotaPricing, isExpressRow, itemExtrasFromRow, orderExtrasFromRow, itemParfumeLabel, hasItemParfume } from '../../../utils/notaPricing.js';
@@ -207,6 +208,12 @@ export default function DetailTransaction() {
     workers: Array.isArray(it.workers) ? it.workers : [],
     bagHistory: Array.isArray(it.bag_history) ? it.bag_history : [],
     kgItems: Array.isArray(it.kg_items) ? it.kg_items : [],
+    // Distribusi Drop Point: dikerjakan di outlet lain (NULL = outlet nota)
+    productionOutletId: it.production_outlet_id ? Number(it.production_outlet_id) : null,
+    productionOutletName: it.production_outlet_name || null,
+    productionOutletCode: it.production_outlet_code || null,
+    productionAssignedByName: it.production_assigned_by_name || null,
+    productionAssignedAt: it.production_assigned_at || null,
     ...itemExtrasFromRow(it),
     fulfillmentType: it.fulfillment_type || (orderIsDelivery ? 'Delivery_Kurir' : 'Ambil_Di_Outlet')
   }));
@@ -826,6 +833,7 @@ export default function DetailTransaction() {
                     )}
                   </div>
                   <p className="text-xs text-slate-400 mt-1">{order.createdAt} · {order.branch}</p>
+                  <ProductionOutletSummary items={items} />
                 </div>
 
                 {/* Mobile: grid 2 kolom (tombol ganjil terakhir melebar penuh). sm+: baris rata kanan yang bisa wrap. */}
@@ -1217,6 +1225,7 @@ export default function DetailTransaction() {
                                   Cleanox
                                 </span>
                               )}
+                              <ProductionOutletBadge it={it} />
                               {it.parfumeName && (
                                 <span className="text-[9px] font-extrabold text-pink-800 bg-pink-50 border border-pink-200 px-1.5 py-0.5 rounded-md">
                                   🌸 {itemParfumeLabel(it)}
@@ -1339,6 +1348,9 @@ export default function DetailTransaction() {
                           ) : (
                             <p className="mt-3 px-1 text-[11px] font-semibold text-slate-400">{noteText}</p>
                           )}
+
+                          {/* Outlet pengerja (Distribusi Drop Point): siapa & kapan mendistribusikan */}
+                          <ProductionOutletNote it={it} notaOutletName={order.branch} />
 
                           {/* Rincian kiloan: jumlah per plastik tiap tahap + jenis pakaian per plastik */}
                           <KiloanRincian bagHistory={it.bagHistory} kgItems={it.kgItems} />

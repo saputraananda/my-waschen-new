@@ -1034,10 +1034,13 @@ export const getTransactionDetail = async (req, res) => {
               s.code as service_code,
               (CASE WHEN td.laundry_method_id = 2 THEN 1 ELSE 0 END) as is_dry_clean,
               COALESCE(ml.name, 'Wet Clean') as laundry_method_name,
-              COALESCE(ml.code, 'WC') as laundry_method_code
+              COALESCE(ml.code, 'WC') as laundry_method_code,
+              COALESCE(po.full_name, po.name) as production_outlet_name,
+              po.outlet_code as production_outlet_code
        FROM tr_transaction_detail td
        LEFT JOIN mst_service s ON s.id = td.service_id
        LEFT JOIN mst_method_laundry ml ON ml.id = td.laundry_method_id
+       LEFT JOIN mst_outlet po ON po.id = td.production_outlet_id
        WHERE td.transaction_id = ?`,
       [order.id]
     );
@@ -1064,8 +1067,15 @@ export const getTransactionDetail = async (req, res) => {
     ]);
     const workerNames = await getEmployeeNames([
       ...progressRows.map((p) => p.employee_id),
-      ...smartlinkEmployeeIds(smartlinkRows)
+      ...smartlinkEmployeeIds(smartlinkRows),
+      ...items.map((it) => it.production_assigned_by).filter(Boolean)
     ]);
+    // Distribusi Drop Point: item dikerjakan di outlet lain (siapa & kapan membagi)
+    for (const it of items) {
+      it.production_assigned_by_name = it.production_assigned_by
+        ? workerNames.get(Number(it.production_assigned_by)) || `Karyawan #${it.production_assigned_by}`
+        : null;
+    }
     const smartlinkByDetail = groupSmartlinkWork(items, smartlinkRows, (eid) => workerNames.get(eid) || null);
     const byTime = (a, b) => new Date(a.completed_at || a.created_at || 0) - new Date(b.completed_at || b.created_at || 0);
     const photosByDetail = await loadItemPhotos((sql, params) => myWaschenPool.query(sql, params), items);
