@@ -116,11 +116,12 @@ export default function PettyCash() {
         const floatVal = res.data.initialPettyCash ?? res.data.initialFloat;
         if (typeof floatVal === 'number') setInitialPettyCashFloat(floatVal);
         const logs = (res.data.data || []).map(mapCashLogFromApi);
-        // Saldo laci dihitung server untuk shift yang sedang buka: Keluar yang masih Pengajuan ikut
-        // mengurangi; Ditolak tidak dihitung → saldo otomatis kembali.
+        // Saldo laci dihitung server: Masuk & Keluar yang masih Pengajuan ikut dihitung;
+        // Ditolak tidak dihitung → saldo otomatis kembali.
         const meta = res.data.meta || {};
         setDrawerMeta({
           approvedIn: Number(meta.approvedIn) || 0,
+          pendingIn: Number(meta.pendingIn) || 0,
           approvedOut: Number(meta.approvedOut) || 0,
           pendingOut: Number(meta.pendingOut) || 0
         });

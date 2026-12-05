@@ -187,6 +187,8 @@ export const getPettyCashLogs = async (req, res) => {
       meta: {
         shiftId: drawer.shiftId,
         approvedIn: drawer.approvedIn,
+        pendingIn: drawer.pendingIn,
+        cashIn: drawer.approvedIn + drawer.pendingIn,
         approvedOut: drawer.approvedOut,
         pendingOut: drawer.pendingOut,
         cashOut: drawer.approvedOut + drawer.pendingOut,
@@ -443,7 +445,7 @@ export const reviewPettyCashEntry = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: applyToBalance
-        ? `Pengajuan disetujui — saldo ${entry.type === 'Keluar' ? 'berkurang' : 'bertambah'} Rp ${numAmount.toLocaleString('id-ID')}`
+        ? `Pengajuan disetujui — kas ${entry.type.toLowerCase()} Rp ${numAmount.toLocaleString('id-ID')} sudah tercatat di saldo kas laci`
         : 'Pengajuan disetujui — Central Cash, saldo kas laci tidak berubah',
       data: updated[0],
       balanceBefore,

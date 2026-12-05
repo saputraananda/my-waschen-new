@@ -4,7 +4,9 @@ import { myWaschenPool } from '../db/pool.js';
  * Petty cash = buku kas sederhana per outlet (keputusan user 2026-12-04: "hanya pencatatan uang masuk
  * dan keluar, jangan ribet").
  *
- *   Saldo = Σ Kas Masuk (Disetujui) − Σ Kas Keluar Petty Cash (Pengajuan + Disetujui)
+ *   Saldo = Σ Kas Masuk (Pengajuan + Disetujui) − Σ Kas Keluar Petty Cash (Pengajuan + Disetujui)
+ *   (2026-12-05: Kas Masuk langsung menambah laci sejak dicatat, sama seperti Kas Keluar langsung mengurangi;
+ *    bila ditolak admin, saldo otomatis kembali.)
  *
  * - Dihitung dari SELURUH catatan outlet, tidak dipotong per shift; tanggal mundur hanya mengatur urutan.
  * - Kas Keluar Central Cash tidak mengurangi saldo; Ditolak tidak dihitung.
@@ -21,7 +23,7 @@ const num = (v) => parseFloat(v) || 0;
 export async function getLedgerBalance(outletId, connection = myWaschenPool, before = null) {
   const oid = parseInt(outletId, 10);
   if (!oid) return 0;
-  const params = [APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid];
+  const params = [APPROVED_STATUS, PENDING_STATUS, APPROVED_STATUS, PENDING_STATUS, oid];
   let range = '';
   if (before) {
     range = ' AND transaction_date < ?';
@@ -29,7 +31,7 @@ export async function getLedgerBalance(outletId, connection = myWaschenPool, bef
   }
   const [[row]] = await connection.query(
     `SELECT COALESCE(SUM(CASE
-       WHEN type = 'Masuk'  AND status = ? THEN amount
+       WHEN type = 'Masuk'  AND status IN (?, ?) THEN amount
        WHEN type = 'Keluar' AND status IN (?, ?) THEN -amount
        ELSE 0 END), 0) AS bal
      FROM tr_petty_cash
@@ -42,13 +44,13 @@ export async function getLedgerBalance(outletId, connection = myWaschenPool, bef
 /**
  * Ringkasan buku kas untuk shift tertentu (opsi `shift`) atau shift yang sedang buka di outlet.
  * - initialPettyCash: saldo buku kas sebelum shift dibuka
- * - approvedIn/approvedOut/pendingOut: mutasi bertanggal sejak shift dibuka (s.d. `until`)
+ * - approvedIn/pendingIn/approvedOut/pendingOut: mutasi bertanggal sejak shift dibuka (s.d. `until`)
  * - drawerBalance: saldo buku kas sekarang (atau s.d. `until`)
  * Tanpa shift: saldo seluruh catatan.
  */
 export async function getDrawerSummary(outletId, connection = myWaschenPool, { shift: forcedShift = null, until = null } = {}) {
   const oid = parseInt(outletId, 10);
-  const empty = { shiftId: null, initialPettyCash: 0, approvedIn: 0, approvedOut: 0, pendingOut: 0, approvedBalance: 0, drawerBalance: 0 };
+  const empty = { shiftId: null, initialPettyCash: 0, approvedIn: 0, pendingIn: 0, approvedOut: 0, pendingOut: 0, approvedBalance: 0, drawerBalance: 0 };
   if (!oid) return empty;
 
   let shift = forcedShift;
@@ -62,7 +64,10 @@ export async function getDrawerSummary(outletId, connection = myWaschenPool, { s
   }
 
   const from = shift?.opened_at || '1970-01-01 00:00:00';
-  const params = [from, APPROVED_STATUS, from, APPROVED_STATUS, from, PENDING_STATUS, from, APPROVED_STATUS, APPROVED_STATUS, PENDING_STATUS, oid];
+  const params = [
+    from, APPROVED_STATUS, from, PENDING_STATUS, from, APPROVED_STATUS, from, PENDING_STATUS,
+    from, APPROVED_STATUS, PENDING_STATUS, APPROVED_STATUS, PENDING_STATUS, oid
+  ];
   let range = '';
   if (until) {
     range = ' AND transaction_date < ?';
@@ -71,10 +76,11 @@ export async function getDrawerSummary(outletId, connection = myWaschenPool, { s
   const [[row]] = await connection.query(
     `SELECT
        COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS approved_in,
+       COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Masuk'  AND status = ? THEN amount ELSE 0 END), 0) AS pending_in,
        COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS approved_out,
        COALESCE(SUM(CASE WHEN transaction_date >= ? AND type = 'Keluar' AND status = ? THEN amount ELSE 0 END), 0) AS pending_out,
        COALESCE(SUM(CASE WHEN transaction_date < ? AND (
-         (type = 'Masuk' AND status = ?) OR (type = 'Keluar' AND status IN (?, ?))
+         (type = 'Masuk' AND status IN (?, ?)) OR (type = 'Keluar' AND status IN (?, ?))
        ) THEN (CASE WHEN type = 'Masuk' THEN amount ELSE -amount END) ELSE 0 END), 0) AS opening
      FROM tr_petty_cash
      WHERE outlet_id = ? AND ${PETTY_BALANCE_ROW_SQL}${range}`,
@@ -84,16 +90,18 @@ export async function getDrawerSummary(outletId, connection = myWaschenPool, { s
   const initialPettyCash = num(row?.opening);
   const approvedIn = num(row?.approved_in);
   const approvedOut = num(row?.approved_out);
+  const pendingIn = num(row?.pending_in);
   const pendingOut = num(row?.pending_out);
   const approvedBalance = initialPettyCash + approvedIn - approvedOut;
   return {
     shiftId: shift?.id || null,
     initialPettyCash,
     approvedIn,
+    pendingIn,
     approvedOut,
     pendingOut,
     approvedBalance,
-    drawerBalance: approvedBalance - pendingOut
+    drawerBalance: approvedBalance + pendingIn - pendingOut
   };
 }
 

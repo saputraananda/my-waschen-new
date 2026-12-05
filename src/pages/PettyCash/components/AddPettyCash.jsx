@@ -175,7 +175,7 @@ export default function AddPettyCash({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#e0e0e0] pb-4 gap-3">
         <div>
           <h2 className="text-lg font-black text-[#313030]">Ajukan Transaksi Kas Laci</h2>
-          <p className="text-xs text-slate-400">Saldo baru berubah setelah pengajuan disetujui</p>
+          <p className="text-xs text-slate-400">Saldo kas laci langsung berubah saat dicatat; jika ditolak admin, saldo kembali</p>
         </div>
 
         <button
@@ -248,10 +248,10 @@ export default function AddPettyCash({
             <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
               {logForm.type === 'Masuk'
                 ? (logForm.isPettyCash
-                  ? 'Uang masuk dari petty cash. Jika disetujui, saldo kas laci bertambah.'
-                  : 'Uang masuk dari Central Cash (Tim Management). Jika disetujui, saldo kas laci bertambah.')
+                  ? 'Uang masuk dari petty cash. Saldo kas laci langsung bertambah (kembali jika ditolak).'
+                  : 'Uang masuk dari Central Cash (Tim Management). Saldo kas laci langsung bertambah (kembali jika ditolak).')
                 : (logForm.isPettyCash
-                  ? 'Pakai uang kas laci. Jika disetujui, saldo kas laci berkurang.'
+                  ? 'Pakai uang kas laci. Saldo kas laci langsung berkurang (kembali jika ditolak).'
                   : 'Pakai uang Central Cash, bukan kas laci. Tetap butuh approval admin, saldo kas laci tidak berubah.')}
             </p>
           </div>

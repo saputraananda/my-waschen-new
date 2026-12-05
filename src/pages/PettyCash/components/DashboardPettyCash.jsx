@@ -197,11 +197,12 @@ export default function DashboardPettyCash({
   const [reviewingId, setReviewingId] = useState(null);
   const [detailLog, setDetailLog] = useState(null);
 
-  // Saldo = buku kas outlet (Kas Masuk − Kas Keluar Petty Cash, termasuk yang masih Pengajuan;
+  // Saldo = buku kas outlet (Kas Masuk − Kas Keluar Petty Cash, keduanya termasuk yang masih Pengajuan;
   // bila ditolak admin, otomatis kembali). Dihitung server dari seluruh catatan.
   const netCashInDrawer = Number.isFinite(currentBalance)
     ? currentBalance
-    : initialPettyCashFloat + (drawerMeta?.approvedIn || 0) - (drawerMeta?.approvedOut || 0);
+    : initialPettyCashFloat + (drawerMeta?.approvedIn || 0) + (drawerMeta?.pendingIn || 0)
+      - (drawerMeta?.approvedOut || 0) - (drawerMeta?.pendingOut || 0);
   const [exporting, setExporting] = useState(false);
 
   const filteredLogs = cashLogs.filter(log => {

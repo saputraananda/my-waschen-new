@@ -209,7 +209,7 @@ export async function autoCloseStaleShifts(outletId = null) {
         shift: { ...closedShift, actual_cash: expected, initial_petty_cash: drawer.initialPettyCash, actual_petty_cash: petty },
         revenue: rev,
         pettyExpenses: pettyOut,
-        pettyIncome: drawer.approvedIn,
+        pettyIncome: drawer.approvedIn + drawer.pendingIn,
         salesCashExpenses: 0
       });
 
@@ -860,7 +860,7 @@ export const closeShift = async (req, res) => {
       shift: closedShiftPreview,
       revenue: shiftRevenue,
       pettyExpenses: pettyOut,
-      pettyIncome: drawer.approvedIn,
+      pettyIncome: drawer.approvedIn + drawer.pendingIn,
       salesCashExpenses: 0,
       declaredTunai: hasSplit ? revenueTunai : undefined,
       declaredNonTunai: hasSplit ? revenueNonTunai : undefined

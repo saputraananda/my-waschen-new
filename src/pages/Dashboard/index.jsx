@@ -223,11 +223,11 @@ export default function Dashboard() {
         if (!pettyRes.data?.success) return;
         if (pettyRes.data.data) {
           const mappedLogs = pettyRes.data.data
-            // Sama dengan halaman Petty Cash: Masuk dihitung setelah disetujui, Keluar sejak Pengajuan
-            // (uang sudah keluar dari laci). Ditolak tidak dihitung → saldo otomatis kembali.
+            // Sama dengan halaman Petty Cash: Masuk & Keluar dihitung sejak Pengajuan (uang sudah
+            // masuk/keluar laci). Ditolak tidak dihitung → saldo otomatis kembali.
             .filter((p) => {
               const st = p.status || 'Disetujui';
-              return st === 'Disetujui' || (st === 'Pengajuan' && p.type === 'Keluar');
+              return st === 'Disetujui' || st === 'Pengajuan';
             })
             .map(p => ({
               id: p.id,
