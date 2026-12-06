@@ -29,7 +29,7 @@ export default function ItemPhotosField({
   required = false,
   max = MAX_ITEM_PHOTOS
 }) {
-  const { showAlert } = useAppDialog();
+  const { showAlert, showConfirm } = useAppDialog();
   const [busy, setBusy] = useState(false);
   const [removingKey, setRemovingKey] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -91,8 +91,17 @@ export default function ItemPhotosField({
     }
   };
 
-  const remove = async (photo, key) => {
+  const remove = async (photo, key, index) => {
     if (!onRemove || removingKey) return;
+    // Cegah kepencet: konfirmasi dulu sebelum foto dihapus
+    const ok = await showConfirm({
+      title: 'Hapus Foto Item?',
+      message: `Foto ${index + 1} dari ${orderLabel} akan dihapus. Tindakan ini tidak bisa dibatalkan.`,
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Batal',
+      variant: 'danger'
+    });
+    if (!ok) return;
     setRemovingKey(key);
     try {
       await onRemove(photo);
@@ -142,7 +151,7 @@ export default function ItemPhotosField({
                     type="button"
                     title="Hapus foto"
                     disabled={removingKey != null}
-                    onClick={() => remove(p, key)}
+                    onClick={() => remove(p, key, i)}
                     className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-500 hover:text-rose-600 hover:border-rose-300 cursor-pointer disabled:opacity-50"
                   >
                     {removingKey === key ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}

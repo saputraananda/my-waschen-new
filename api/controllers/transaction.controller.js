@@ -2185,11 +2185,17 @@ export const settlePaymentBatch = async (req, res) => {
         return res.status(400).json({ success: false, message: 'ID transaksi tidak valid pada daftar nota' });
       }
       const [ownRows] = await connection.query(
-        'SELECT id, order_no, customer_id FROM tr_transaction WHERE id = ? LIMIT 1',
+        'SELECT id, order_no, customer_id, COALESCE(is_delete_requested, 0) AS is_delete_requested FROM tr_transaction WHERE id = ? LIMIT 1',
         [txnId]
       );
       if (!ownRows.length) {
         return res.status(404).json({ success: false, message: `Nota ID ${txnId} tidak ditemukan` });
+      }
+      if (Number(ownRows[0].is_delete_requested) === 1) {
+        return res.status(409).json({
+          success: false,
+          message: `Nota ${ownRows[0].order_no} sudah diajukan hapus, tidak bisa ikut pelunasan gabungan`
+        });
       }
       if (Number(ownRows[0].customer_id) !== resolvedCustomerId) {
         return res.status(400).json({

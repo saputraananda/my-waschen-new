@@ -3,7 +3,7 @@ import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import { getSessionSecret } from '../utils/sessionSecret.js';
 import { mainPool, myWaschenPool } from '../db/pool.js';
-import { isDropPointOutlet } from '../utils/dropPointOutlet.js';
+import { isDropPointOutlet, isOutletActive } from '../utils/dropPointOutlet.js';
 import { emitDashboardRefresh } from '../socket.js';
 import {
   parseIdList,
@@ -147,8 +147,8 @@ async function resolveActor(req) {
   if (!outletId) {
     outletId = requestedOutletId;
   }
-  // Staf boleh bekerja di outlet Drop Point (pilihan outlet di POS); outlet lain tetap terkunci ke mst_role.
-  if (requestedOutletId && requestedOutletId !== outletId && (await isDropPointOutlet(requestedOutletId))) {
+  // Staf boleh bekerja di outlet mana pun yang aktif (karyawan backup, pilihan outlet di POS, sejak 2026-12-06).
+  if (requestedOutletId && requestedOutletId !== outletId && ((await isOutletActive(requestedOutletId)) || (await isDropPointOutlet(requestedOutletId)))) {
     outletId = requestedOutletId;
   }
   if (!outletId) return null;
@@ -171,7 +171,7 @@ async function resolveActor(req) {
 async function resolveListActor(req) {
   const actor = await resolveActor(req);
   if (actor) {
-    // Staff terikat outlet role; kalau UI kirim outlet lain, tetap pakai outlet role
+    // Staf: outlet pilihan di POS bila aktif, selain itu outlet role (lihat resolveActor)
     return actor;
   }
 

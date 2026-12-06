@@ -706,7 +706,9 @@ export default function ListCustomer({
                 <div className="flex justify-between items-center">
                   <span className="text-[10px] font-extrabold text-[#5f1340] uppercase tracking-wider">Riwayat Transaksi Terbaru</span>
                   {selectedCustomerDetail.history && selectedCustomerDetail.history.filter(h => {
+                    if (h.isDeleteRequested) return false; // nota pengajuan hapus tidak ikut pelunasan gabungan
                     const ps = h.paymentStatus || h.payment_status;
+                    if (ps === 'Lunas') return false;
                     return ps === 'Outstanding' || ps === 'DP' || (Number(h.amount) > Number(h.paidAmount || 0));
                   }).length >= 2 && (
                     <button

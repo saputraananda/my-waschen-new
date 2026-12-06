@@ -22,9 +22,9 @@ export async function resolveValidCashier(connection, req, cashierEmployeeId) {
 }
 
 /**
- * Shift opsional untuk semua selain Frontliner: Manajemen (company_id = 1, tanpa mst_role),
- * Delivery, Daily Worker, staf produksi. Nota / pelunasan mereka tanpa shift terbuka
- * jadi tanggung jawab shift outlet berikutnya. Role kosong diperlakukan seperti Frontliner.
+ * Shift opsional untuk Delivery, Daily Worker, staf produksi. Nota / pelunasan mereka tanpa shift
+ * terbuka jadi tanggung jawab shift outlet berikutnya. Role kosong diperlakukan seperti Frontliner.
+ * Frontliner & Manajemen (company_id = 1, tanpa mst_role) WAJIB shift (Manajemen sejak 2026-12-06).
  */
 export async function isShiftOptionalCashier(connection, employeeId) {
   const id = Number(employeeId) || null;
@@ -34,7 +34,7 @@ export async function isShiftOptionalCashier(connection, employeeId) {
     const role = String(rows[0].role || '').trim();
     return role !== '' && role !== 'Frontliner';
   }
-  return Boolean(await getManagementEmployee(id));
+  return false; // Manajemen (tanpa mst_role) ikut wajib shift seperti Frontliner
 }
 
 /** Perusahaan HQ (company_id = 1) = penyetuju kas kecil. Token lama tanpa companyId dicek ke DB. */

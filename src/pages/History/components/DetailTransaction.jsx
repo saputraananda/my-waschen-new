@@ -246,7 +246,8 @@ export default function DetailTransaction() {
       // Fetch outstanding notes for the same customer (by customer_id, bukan nama/HP longgar)
       if (raw.customer_id) {
         axios.get('/api/transactions', {
-          params: { customer_id: raw.customer_id, lite: 1 },
+          // Nota yang sudah diajukan hapus tidak ikut pelunasan gabungan
+          params: { customer_id: raw.customer_id, lite: 1, delete_requested: 'exclude' },
           timeout: 20000
         }).then(tRes => {
           if (tRes.data?.data) {
@@ -370,8 +371,8 @@ export default function DetailTransaction() {
       const res = await axios.get('/api/transactions', {
         // customer_id, bukan nama/HP: pencarian longgar bisa menarik puluhan ribu nota milik orang lain
         params: order.customerId
-          ? { customer_id: order.customerId, lite: 1 }
-          : { search: order.id, lite: 1 },
+          ? { customer_id: order.customerId, lite: 1, delete_requested: 'exclude' }
+          : { search: order.id, lite: 1, delete_requested: 'exclude' },
         timeout: 20000
       });
       if (res.data?.data && res.data.data.length > 0) {

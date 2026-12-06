@@ -36,8 +36,8 @@ export default function HeaderNav({
   const onRequestCloseShift = onCloseProp ?? shiftCtx?.openCloseModal;
   const { promptInstall, isInstalled } = usePWA();
 
-  // Outlet diubah admin (realtime): gambar ulang pilihan outlet. Staf yang sedang di outlet event
-  // yang sudah dinonaktifkan / bukan event lagi dikembalikan ke outlet asalnya.
+  // Outlet diubah admin (realtime): gambar ulang pilihan outlet. Staf yang sedang di outlet lain
+  // (karyawan backup) yang sudah dinonaktifkan dikembalikan ke outlet asalnya.
   const [, setOutletEpoch] = useState(0);
   useEffect(() => {
     const onFlags = () => {
@@ -46,7 +46,7 @@ export default function HeaderNav({
       const homeId = localStorage.getItem('homeOutletId');
       const activeId = localStorage.getItem('activeOutletId');
       if (!homeId || !activeId || String(activeId) === String(homeId)) return;
-      if (getActiveEventOutlets().some((o) => String(o.id) === String(activeId))) return;
+      if (getOutletFlags(activeId)?.is_active !== 0) return;
       const homeName = localStorage.getItem('homeOutletName') || 'Outlet Saya';
       localStorage.setItem('activeOutletId', homeId);
       localStorage.setItem('activeOutletName', homeName);
@@ -173,7 +173,7 @@ export default function HeaderNav({
 
   const isManagement = localStorage.getItem('companyId') === '1';
   let outletOptions = Array.isArray(outlets) ? outlets : [];
-  if (isManagement && outletOptions.length === 0) {
+  if (outletOptions.length === 0) {
     try {
       const saved = JSON.parse(localStorage.getItem('outlets') || '[]');
       if (Array.isArray(saved)) outletOptions = saved;
@@ -182,17 +182,20 @@ export default function HeaderNav({
     }
   }
 
-  // Staf outlet (bukan Management) boleh berpindah antara outlet sendiri dan outlet EVENT yang aktif
-  // (mst_outlet.is_event). Drop point biasa tidak muncul — hanya untuk staf outletnya sendiri.
-  const activeEvents = getActiveEventOutlets();
+  // Staf (sejak 2026-12-06) bisa pilih outlet mana pun yang aktif, seperti Management — untuk karyawan backup.
+  // Default tetap outlet asal (mst_role.outlet_id); outlet asal selalu di urutan pertama.
   const homeOutletId = localStorage.getItem('homeOutletId');
-  const isStaffSwitchable = !isManagement && activeEvents.length > 0 && Boolean(homeOutletId);
-  if (isStaffSwitchable) {
-    outletOptions = [
-      { id: homeOutletId, name: localStorage.getItem('homeOutletName') || 'Outlet Saya', full_name: localStorage.getItem('homeOutletName') || 'Outlet Saya' },
-      ...activeEvents
-    ];
+  if (!isManagement && homeOutletId) {
+    const homeName = localStorage.getItem('homeOutletName') || 'Outlet Saya';
+    const isActive = (o) => {
+      const flag = o?.is_active !== undefined ? Number(o.is_active) : getOutletFlags(o?.id)?.is_active;
+      return flag === undefined || flag === null || Number(flag) === 1;
+    };
+    const others = [...outletOptions, ...getActiveEventOutlets()]
+      .filter((o) => String(o?.id) !== String(homeOutletId) && isActive(o));
+    outletOptions = [{ id: homeOutletId, name: homeName, full_name: homeName }, ...others];
   }
+  const isStaffSwitchable = !isManagement && Boolean(homeOutletId);
   // Satu outlet satu pilihan: outlet asal yang juga drop point (atau data login ganda) tidak tampil dobel
   {
     const seen = new Set();
@@ -225,7 +228,8 @@ export default function HeaderNav({
   })();
 
   return (
-    <header className="relative z-30 bg-white border-b border-[#e0e0e0]/60 shadow-xs">
+    // Jarak area status bar / poni HP (mis. Samsung): tanpa ini header bisa tertutup bagian atas layar
+    <header className="relative z-30 bg-white border-b border-[#e0e0e0]/60 shadow-xs" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
       {/* Top Bar */}
       <div className="px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
@@ -249,7 +253,7 @@ export default function HeaderNav({
           />
           <div className="h-4 sm:h-5 w-[1px] bg-[#e0e0e0] shrink-0 hidden xs:block" />
 
-          {/* Management (company_id=1): pilih outlet yang diaudit. Staff tetap terkunci di outlet sendiri. */}
+          {/* Management: pilih outlet yang diaudit. Staf: pilih outlet kerja (karyawan backup), default outlet asal. */}
           {(isManagement && outletOptions.length > 0) || (isStaffSwitchable && outletOptions.length > 1) ? (
             <div className="relative min-w-0 flex-1 max-w-[220px] sm:max-w-[280px]">
               <select

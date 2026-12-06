@@ -45,7 +45,10 @@ export default function CombinedReceiptModal({
 
   const unpaidOrders = useMemo(() => {
     return outstandingOrders.filter((o) => {
+      // Nota yang sudah diajukan hapus (Request Delete) tidak boleh ikut pelunasan gabungan
+      if (o.isDeleteRequested || Number(o.is_delete_requested) === 1) return false;
       const ps = o.paymentStatus || o.payment_status;
+      if (ps === 'Lunas') return false;
       return ps === 'Outstanding' || ps === 'DP' || (o.amount > (o.paidAmount || 0));
     });
   }, [outstandingOrders]);

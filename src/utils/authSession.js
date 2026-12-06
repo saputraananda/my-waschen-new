@@ -105,21 +105,23 @@ function isFrontliner() {
 }
 
 /**
- * Hanya Frontliner (company_id = 5) yang wajib buka shift sebelum aksi di POS,
+ * Wajib buka shift sebelum aksi di POS: Frontliner (company_id = 5) dan Manajemen (company_id = 1, sejak 2026-12-06),
  * kecuali outlet aktif diset tanpa shift (mst_outlet.requires_shift = 0, diatur admin di SuperApp).
  */
 export function requiresShiftGate() {
-  return localStorage.getItem('companyId') === '5' && isFrontliner() && activeOutletRequiresShift();
+  const companyId = localStorage.getItem('companyId');
+  const gatedRole = companyId === '1' || (companyId === '5' && isFrontliner());
+  return gatedRole && activeOutletRequiresShift();
 }
 
 /**
- * Selain Frontliner (Manajemen, Delivery, Daily Worker, staf produksi) shift opsional:
+ * Selain Frontliner & Manajemen (Delivery, Daily Worker, staf produksi) shift opsional:
  * badge shift tetap tampil dan BOLEH open/close, tapi semua aksi jalan tanpa shift.
  * Nota & pelunasan tanpa shift jadi tanggung jawab shift outlet berikutnya yang dibuka.
  */
 export function allowsOptionalShift() {
   const companyId = localStorage.getItem('companyId');
-  const optionalRole = companyId === '1' || (companyId === '5' && !isFrontliner());
+  const optionalRole = companyId === '5' && !isFrontliner();
   return optionalRole && activeOutletRequiresShift();
 }
 

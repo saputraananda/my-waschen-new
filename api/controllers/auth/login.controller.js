@@ -115,9 +115,9 @@ export const loginUser = async (req, res) => {
       }
     }
 
-    // Fetch all outlets for company_id = 1
+    // Semua outlet (+ flag) untuk semua role: Manajemen & staf (karyawan backup) bisa pilih outlet di POS
     let outlets = [];
-    if (user.company_id === 1) {
+    {
       const [outletRows] = await myWaschenPool.query(
         `SELECT id, name, full_name,
                 COALESCE(is_drop_point, 0) AS is_drop_point,

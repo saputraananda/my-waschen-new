@@ -115,7 +115,12 @@ export const getAllMasters = async (req, res) => {
 export const getOutlets = async (req, res) => {
   try {
     const [rows] = await myWaschenPool.query(
-      'SELECT id, name, full_name, address FROM mst_outlet ORDER BY name ASC'
+      `SELECT id, name, full_name, address,
+              COALESCE(is_drop_point, 0) AS is_drop_point,
+              COALESCE(is_event, 0) AS is_event,
+              COALESCE(is_active, 0) AS is_active,
+              COALESCE(requires_shift, 1) AS requires_shift
+         FROM mst_outlet ORDER BY name ASC`
     );
     return res.status(200).json({
       success: true,

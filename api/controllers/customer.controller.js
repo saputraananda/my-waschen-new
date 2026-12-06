@@ -523,6 +523,7 @@ export const getCustomerById = async (req, res) => {
     const [orders] = await myWaschenPool.query(
       `SELECT t.id, t.order_no, t.order_category, t.total_weight_kg, t.total_pcs,
               t.grand_total, t.payment_status, t.work_status, t.order_date, t.outlet_id,
+              COALESCE(t.is_delete_requested, 0) AS is_delete_requested,
               COALESCE(o.full_name, o.name, 'Outlet Waschen') AS outlet_name,
               GROUP_CONCAT(
                 DISTINCT NULLIF(TRIM(d.service_name), '')
@@ -555,6 +556,8 @@ export const getCustomerById = async (req, res) => {
         category: o.order_category,
         paymentStatus: o.payment_status,
         workStatus: o.work_status,
+        // Nota pengajuan hapus: tetap tampil di riwayat, tapi tidak ikut pelunasan gabungan
+        isDeleteRequested: Number(o.is_delete_requested) === 1,
         outletId: o.outlet_id,
         branch: o.outlet_name || 'Outlet Waschen'
       };

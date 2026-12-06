@@ -362,7 +362,7 @@ function QcSheet({ target, onClose, onSaved }) {
   return (
     <div className="fixed inset-0 z-[120] bg-[#313030]/60 flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-lg max-h-[min(92dvh,760px)] overflow-y-auto rounded-3xl border border-[#e0e0e0] shadow-2xl">
-        <div className="sticky top-0 bg-white border-b border-[#e0e0e0] px-4 sm:px-5 py-4 flex items-start justify-between gap-3">
+        <div className="sticky top-0 z-20 bg-white border-b border-[#e0e0e0] px-4 sm:px-5 py-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-black text-[#313030] break-words">{handover ? 'Serah Terima' : 'QC'} — {item.service_name}</h2>
             <p className="text-[11px] text-slate-500 mt-0.5">{txn.order_no} · {Number(item.qty)} {item.unit}</p>
@@ -428,17 +428,17 @@ function QcSheet({ target, onClose, onSaved }) {
                             <ChevronDown className="w-4 h-4 text-[#5f1340] transition-transform group-open:rotate-180" />
                           </span>
                         </summary>
-                        <div className="border-t border-[#5f1340]/10 bg-white p-2 flex flex-col gap-1.5">
+                        <div className="border-t border-[#5f1340]/10 bg-white p-3 flex flex-col gap-2.5">
                           {kgMaster.map((m) => (
-                            <div key={m.id} className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-slate-700 min-w-0 truncate">{m.name}</span>
+                            <div key={m.id} className="flex items-center justify-between gap-3 py-0.5">
+                              <span className="text-[14.5px] font-semibold text-slate-800 min-w-0 leading-snug">{m.name}</span>
                               <input
                                 inputMode="numeric"
                                 placeholder="0"
                                 aria-label={`Plastik ${i + 1} ${m.name}`}
                                 value={b.kg[m.id] ?? ''}
                                 onChange={(e) => patchBag((row) => ({ ...row, kg: { ...row.kg, [m.id]: e.target.value.replace(/[^\d]/g, '').slice(0, 3) } }))}
-                                className="w-16 shrink-0 text-xs font-bold text-slate-700 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-2 py-1.5 outline-none text-center"
+                                className="w-[76px] sm:w-[88px] h-11 shrink-0 text-base font-extrabold text-slate-800 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-2 outline-none text-center focus:border-[#5f1340]/50 focus:bg-white"
                               />
                             </div>
                           ))}
@@ -452,7 +452,7 @@ function QcSheet({ target, onClose, onSaved }) {
                                   placeholder="Lainnya, contoh : Selimut"
                                   value={o.name}
                                   onChange={(e) => patchOther({ name: e.target.value })}
-                                  className="flex-1 min-w-0 text-xs font-semibold text-slate-700 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-2.5 py-1.5 outline-none"
+                                  className="flex-1 min-w-0 h-11 text-[14.5px] font-semibold text-slate-800 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-3 outline-none focus:border-[#5f1340]/50 focus:bg-white"
                                 />
                                 <input
                                   inputMode="numeric"
@@ -460,12 +460,12 @@ function QcSheet({ target, onClose, onSaved }) {
                                   aria-label={`Plastik ${i + 1} lainnya ${oi + 1}`}
                                   value={o.qty}
                                   onChange={(e) => patchOther({ qty: e.target.value.replace(/[^\d]/g, '').slice(0, 3) })}
-                                  className="w-16 shrink-0 text-xs font-bold text-slate-700 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-2 py-1.5 outline-none text-center"
+                                  className="w-[76px] sm:w-[88px] h-11 shrink-0 text-base font-extrabold text-slate-800 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-2 outline-none text-center focus:border-[#5f1340]/50 focus:bg-white"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => patchBag((row) => ({ ...row, others: row.others.filter((_, yi) => yi !== oi) }))}
-                                  className="w-8 h-8 rounded-[10px] border border-red-200 bg-red-50 text-red-500 grid place-items-center shrink-0"
+                                  className="w-11 h-11 rounded-xl border border-red-200 bg-red-50 text-red-500 grid place-items-center shrink-0"
                                   aria-label={`Hapus lainnya ${oi + 1}`}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -476,9 +476,9 @@ function QcSheet({ target, onClose, onSaved }) {
                           <button
                             type="button"
                             onClick={() => patchBag((row) => ({ ...row, others: [...row.others, { name: '', qty: '' }] }))}
-                            className="self-start pt-1 text-[11px] font-extrabold text-[#5f1340] flex items-center gap-1"
+                            className="self-start pt-1.5 pb-0.5 text-[13px] font-extrabold text-[#5f1340] flex items-center gap-1"
                           >
-                            <Plus className="w-3.5 h-3.5" /> Lainnya
+                            <Plus className="w-4 h-4" /> Lainnya
                           </button>
                         </div>
                       </details>
