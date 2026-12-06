@@ -82,7 +82,8 @@ export const getDropPointItems = async (req, res) => {
     const filter = ['unassigned', 'assigned', 'all'].includes(req.query.filter) ? req.query.filter : 'unassigned';
     const search = String(req.query.search || '').trim().slice(0, 40);
 
-    let where = `t.outlet_id = ? AND d.is_production = 1 AND d.item_work_status <> 'Dibatalkan'`;
+    // Nota yang diajukan / disetujui hapus tidak ikut dibagi
+    let where = `t.outlet_id = ? AND d.is_production = 1 AND d.item_work_status <> 'Dibatalkan' AND COALESCE(t.is_delete_requested, 0) = 0`;
     const params = [dropPointOutletId];
     if (filter === 'unassigned') where += ' AND d.production_outlet_id IS NULL';
     if (filter === 'assigned') where += ' AND d.production_outlet_id IS NOT NULL';
@@ -119,6 +120,7 @@ export const getDropPointItems = async (req, res) => {
        JOIN mst_outlet dp ON dp.id = t.outlet_id AND dp.is_drop_point = 1
        LEFT JOIN mst_outlet o ON o.id = d.production_outlet_id
        WHERE t.outlet_id = ? AND d.is_production = 1 AND d.item_work_status <> 'Dibatalkan'
+         AND COALESCE(t.is_delete_requested, 0) = 0
        GROUP BY d.production_outlet_id, o.name`,
       [dropPointOutletId]
     );
@@ -187,6 +189,7 @@ export const assignDropPointItems = async (req, res) => {
        JOIN tr_transaction t ON t.id = d.transaction_id
        JOIN mst_outlet dp ON dp.id = t.outlet_id AND dp.is_drop_point = 1
        WHERE d.id IN (?) AND t.outlet_id = ? AND d.is_production = 1 AND d.item_work_status <> 'Dibatalkan'
+         AND COALESCE(t.is_delete_requested, 0) = 0
        FOR UPDATE`,
       [itemIds, dropPointOutletId]
     );
