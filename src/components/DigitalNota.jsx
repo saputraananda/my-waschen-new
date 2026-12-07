@@ -94,6 +94,11 @@ function selesaiStamp(receipt) {
     const formatted = formatStamp(receipt.estimatedAt);
     if (formatted !== '-') return formatted;
   }
+  if (receipt?.estimatedFinishedAt) {
+    const formatted = formatStamp(receipt.estimatedFinishedAt);
+    if (formatted !== '-') return formatted;
+  }
+  // Fallback hanya untuk nota lama tanpa estimasi tersimpan
   const base = receipt?.createdAtRaw || receipt?.createdAt;
   return formatStamp(base, getNotaPricing(receipt).isExpress ? 1 : 2);
 }

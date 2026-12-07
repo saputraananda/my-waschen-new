@@ -29,6 +29,8 @@ export const mapHistoryTxn = (t) => ({
   rawDate: t.order_date || null,
   // Estimasi selesai nota (kolom "Selesai" & fitur Estimasi)
   estimatedFinishedAt: t.estimated_finished_at || null,
+  estimatedAt: t.estimated_finished_at || null,
+  estimatedCompletion: t.estimated_finished_at || null,
   settledAt: t.settled_at || null,
   paidAt: t.paid_at || null,
   notes: t.special_notes || '-',

@@ -88,8 +88,10 @@ export function toCustomerNotaReceipt(order, itemsOverride) {
     paymentMethod: order.paymentMethod || '-',
     paymentBatchNo: order.paymentBatchNo || order.payment_batch_no || null,
     generalNotes: order.generalNotes || order.notes || order.specialNotes || '',
-    estimatedCompletion: order.estimatedCompletion,
-    estimatedAt: order.estimatedAt,
+    // Estimasi asli nota (per layanan) — apa pun bentuk order yang masuk
+    estimatedCompletion: order.estimatedCompletion || order.estimatedFinishedAt || order.estimated_finished_at || null,
+    estimatedAt: order.estimatedAt || order.estimatedFinishedAt || order.estimated_finished_at || null,
+    estimatedFinishedAt: order.estimatedFinishedAt || order.estimated_finished_at || order.estimatedAt || null,
     outletPhone: order.outletPhone,
     outletAddress: order.outletAddress || order.branch,
     accessCode: order.accessCode || order.access_code || '',
@@ -133,7 +135,10 @@ export function mapApiTransactionToReceipt(raw) {
       ? `${raw.total_weight_kg} Kg`
       : `${raw.total_pcs} Pcs`,
     accessCode: raw.access_code || '',
-    trackingUrl: raw.tracking_url || ''
+    trackingUrl: raw.tracking_url || '',
+    estimatedFinishedAt: raw.estimated_finished_at || null,
+    estimatedAt: raw.estimated_finished_at || null,
+    estimatedCompletion: raw.estimated_finished_at || null,
   };
   const items = (raw.items || []).map((it) => ({
     name: it.service_name,

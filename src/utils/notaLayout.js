@@ -82,6 +82,8 @@ export function getEstimasiLabel(receipt) {
     return formatNotaDateTime(receipt.estimatedCompletion);
   }
   if (receipt?.estimatedAt) return formatNotaDateTime(receipt.estimatedAt);
+  if (receipt?.estimatedFinishedAt) return formatNotaDateTime(receipt.estimatedFinishedAt);
+  // Fallback hanya untuk nota lama tanpa estimasi tersimpan
 
   const base = receipt?.createdAtRaw || receipt?.createdAt || new Date();
   const days = receipt?.isExpress ? 1 : 2;

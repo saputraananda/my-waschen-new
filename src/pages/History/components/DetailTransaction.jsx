@@ -145,6 +145,10 @@ export default function DetailTransaction() {
     serviceType: raw.speed_name ? `${raw.order_category} - ${raw.speed_name}` : raw.order_category,
     perfume: raw.parfume_name || 'Standar',
     speed: raw.speed_name || 'Reguler',
+    // Estimasi asli dari server (durasi layanan per outlet), bukan statis 2 hari
+    estimatedFinishedAt: raw.estimated_finished_at || null,
+    estimatedAt: raw.estimated_finished_at || null,
+    estimatedCompletion: raw.estimated_finished_at || null,
     isExpress: isExpressRow(raw),
     isDelivery: raw.is_delivery === 1,
     isSmartlink: raw.source === 'SMARTLINK',

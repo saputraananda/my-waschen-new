@@ -146,6 +146,9 @@ export default function Dashboard() {
             || [...new Set((o.items || []).map((it) => it.parfume_name).filter(Boolean))].join(', ')
             || 'Standar',
           speed: o.speed_name || 'Reguler',
+          estimatedFinishedAt: o.estimated_finished_at || null,
+          estimatedAt: o.estimated_finished_at || null,
+          estimatedCompletion: o.estimated_finished_at || null,
           totalAmount: parseFloat(o.grand_total) || 0,
           paidAmount: parseFloat(o.paid_amount) || 0,
           paymentStatus: o.payment_status || 'Outstanding',
