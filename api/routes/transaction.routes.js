@@ -15,6 +15,7 @@ import {
   getRefundRequests,
   settlePaymentBatch,
   getPaymentBatchByNo,
+  searchUnpaidNotas,
   uploadPaymentProof,
   uploadItemPhotoDraft,
   uploadItemPhoto,
@@ -32,6 +33,7 @@ router.post('/', createTransaction);
 router.get('/', getTransactions);
 router.post('/settle-batch', settlePaymentBatch);
 router.get('/batch/:batchNo', getPaymentBatchByNo);
+router.get('/unpaid-search', searchUnpaidNotas);
 router.get('/refunds', getRefundRequests);
 router.get('/payment-voids', getPaymentVoidRequests);
 router.post('/:orderNo/digital-nota-access', ensureDigitalNotaAccess);

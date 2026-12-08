@@ -2186,14 +2186,19 @@ export const settlePaymentBatch = async (req, res) => {
     }
     const customerRow = custRows[0];
 
-    // Pastikan semua nota milik pelanggan yang sama
+    // Pelanggan terpilih = PEMBAYAR. Nota boleh milik pelanggan lain (joinan: A membayar nota B).
+    const ownerNames = new Map(); // transaction_id → { customerId, customerName }
     for (const item of items) {
       const txnId = parseInt(item.transactionId, 10);
       if (!txnId) {
         return res.status(400).json({ success: false, message: 'ID transaksi tidak valid pada daftar nota' });
       }
       const [ownRows] = await connection.query(
-        'SELECT id, order_no, customer_id, COALESCE(is_delete_requested, 0) AS is_delete_requested FROM tr_transaction WHERE id = ? LIMIT 1',
+        `SELECT t.id, t.order_no, t.customer_id, c.name AS customer_name,
+                COALESCE(t.is_delete_requested, 0) AS is_delete_requested
+         FROM tr_transaction t
+         LEFT JOIN mst_customer c ON c.id = t.customer_id
+         WHERE t.id = ? LIMIT 1`,
         [txnId]
       );
       if (!ownRows.length) {
@@ -2205,13 +2210,12 @@ export const settlePaymentBatch = async (req, res) => {
           message: `Nota ${ownRows[0].order_no} sudah diajukan hapus, tidak bisa ikut pelunasan gabungan`
         });
       }
-      if (Number(ownRows[0].customer_id) !== resolvedCustomerId) {
-        return res.status(400).json({
-          success: false,
-          message: `Nota ${ownRows[0].order_no} bukan milik pelanggan yang dipilih`
-        });
-      }
+      ownerNames.set(txnId, {
+        customerId: Number(ownRows[0].customer_id) || null,
+        customerName: ownRows[0].customer_name || null
+      });
     }
+    const isJoinan = [...ownerNames.values()].some((o) => o.customerId !== resolvedCustomerId);
 
     await connection.beginTransaction();
 
@@ -2267,7 +2271,7 @@ export const settlePaymentBatch = async (req, res) => {
         totalAmount,
         paymentMethod || 'Tunai',
         paymentProofUrl || null,
-        notes || `Pelunasan gabungan ${lockedOrders.length} nota`
+        notes || `Pelunasan gabungan ${lockedOrders.length} nota${isJoinan ? ` · dibayar oleh ${customerRow.name}` : ''}`
       ]
     );
     const batchId = batchResult.insertId;
@@ -2277,6 +2281,8 @@ export const settlePaymentBatch = async (req, res) => {
 
     for (const { order, remaining } of lockedOrders) {
       const grandTotal = parseFloat(order.grand_total) || 0;
+      const owner = ownerNames.get(Number(order.id)) || {};
+      const paidByOther = Number(order.customer_id) !== resolvedCustomerId;
       const amountToPay = remaining;
       const newPaidAmount = grandTotal;
       const newStatus = 'Lunas';
@@ -2310,7 +2316,7 @@ export const settlePaymentBatch = async (req, res) => {
           amountToPay,
           paymentMethod,
           paymentProofUrl,
-          `Pelunasan gabungan #${batchNo}${backdateNote(paid)}`,
+          `Pelunasan gabungan #${batchNo}${paidByOther ? ` · dibayar oleh ${customerRow.name}` : ''}${backdateNote(paid)}`,
           cashierEmployeeId,
           paymentLogCreatedAt(paid)
         ]
@@ -2327,7 +2333,10 @@ export const settlePaymentBatch = async (req, res) => {
         orderCategory: order.order_category,
         grandTotal: grandTotal,
         amountPaidThisBatch: amountToPay,
-        paymentStatus: newStatus
+        paymentStatus: newStatus,
+        customerId: Number(order.customer_id) || null,
+        customerName: owner.customerName || null,
+        paidByOther
       });
     }
 
@@ -2407,9 +2416,11 @@ export const getPaymentBatchByNo = async (req, res) => {
     await fillFallbackNames(batchRows, 'cashier_employee_id', 'cashier_name');
 
     const [items] = await myWaschenPool.query(
-      `SELECT bi.*, t.order_no, t.order_category, t.grand_total, t.total_weight_kg, t.total_pcs
+      `SELECT bi.*, t.order_no, t.order_category, t.grand_total, t.total_weight_kg, t.total_pcs,
+              t.customer_id, c.name AS customer_name
        FROM tr_payment_batch_item bi
        JOIN tr_transaction t ON t.id = bi.transaction_id
+       LEFT JOIN mst_customer c ON c.id = t.customer_id
        WHERE bi.batch_id = ?`,
       [batch.id]
     );
@@ -2418,7 +2429,10 @@ export const getPaymentBatchByNo = async (req, res) => {
       ...it,
       orderNo: it.order_no,
       orderCategory: it.order_category,
-      amountPaidThisBatch: parseFloat(it.allocated_amount) || parseFloat(it.grand_total) || 0
+      amountPaidThisBatch: parseFloat(it.allocated_amount) || parseFloat(it.grand_total) || 0,
+      customerId: Number(it.customer_id) || null,
+      customerName: it.customer_name || null,
+      paidByOther: Number(it.customer_id) !== Number(batch.customer_id)
     }));
 
     return res.status(200).json({
@@ -2442,6 +2456,41 @@ export const getPaymentBatchByNo = async (req, res) => {
       message: 'Gagal mengambil data batch pelunasan',
       error: error.message
     });
+  }
+};
+
+/**
+ * GET /api/transactions/unpaid-search?q=&exclude_customer_id=
+ * Pelunasan gabungan joinan: cari nota belum lunas (Outstanding/DP) milik pelanggan mana pun —
+ * nomor nota (digit terakhir boleh), nama, atau no HP. Nota pengajuan hapus tidak ikut.
+ */
+export const searchUnpaidNotas = async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 3) return res.json({ success: true, data: [] });
+    const exclude = parseInt(req.query.exclude_customer_id, 10) || 0;
+    const sp = notaSearchPatterns(q);
+    const [rows] = await myWaschenPool.query(
+      `SELECT t.id, t.order_no, t.order_category, t.order_date, t.grand_total, t.paid_amount,
+              t.payment_status, t.customer_id, c.name AS customer_name, c.phone AS customer_phone,
+              COALESCE(o.name, '-') AS outlet_name
+       FROM tr_transaction t
+       LEFT JOIN mst_customer c ON c.id = t.customer_id
+       LEFT JOIN mst_outlet o ON o.id = t.outlet_id
+       WHERE (t.payment_status IN ('Outstanding', 'Belum Lunas', 'DP') OR t.payment_status IS NULL OR t.payment_status = '')
+         AND t.grand_total > COALESCE(t.paid_amount, 0)
+         AND COALESCE(t.is_delete_requested, 0) = 0
+         AND COALESCE(t.work_status, 0) > 0
+         AND t.customer_id <> ?
+         AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)
+       ORDER BY t.order_date DESC, t.id DESC
+       LIMIT 30`,
+      [exclude, sp.nota, sp.text, sp.phone]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error('searchUnpaidNotas:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mencari nota', error: error.message });
   }
 };
 

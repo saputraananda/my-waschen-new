@@ -356,7 +356,8 @@ export function buildMergeNotaModel80(batchData, options = {}) {
   const rows = [header(qrValue, ['Waschen Laundry', outletName, 'STRUK PELUNASAN GABUNGAN'])];
   wrapNota80(`Batch : ${batchNo}`).forEach((l) => rows.push(T(l, { bold: true })));
   wrapNota80(`Tgl : ${batchDate}`).forEach((l) => rows.push(T(l)));
-  wrapNota80(`Customer : ${customerName}`).forEach((l) => rows.push(T(l)));
+  const isJoinan = itemsList.some((tx) => tx.paidByOther);
+  wrapNota80(`${isJoinan ? 'Dibayar oleh' : 'Customer'} : ${customerName}`).forEach((l) => rows.push(T(l)));
   if (customerPhone) wrapNota80(`Telp : ${customerPhone}`).forEach((l) => rows.push(T(l)));
 
   rows.push(DASH);
@@ -366,6 +367,7 @@ export function buildMergeNotaModel80(batchData, options = {}) {
     const orderCat = tx.orderCategory || tx.order_category || 'Laundry';
     const amtPaid = Number(tx.amountPaidThisBatch ?? tx.allocated_amount ?? tx.grandTotal ?? tx.grand_total ?? 0);
     wrapNota80(`${idx + 1}. ${orderNo}`).forEach((l) => rows.push(T(l, { bold: true })));
+    if (tx.paidByOther && tx.customerName) wrapNota80(`   a.n. ${tx.customerName}`).forEach((l) => rows.push(T(l)));
     rows.push(T(padNota80(orderCat, rupiah(amtPaid))));
     rows.push(T('   LUNAS', { bold: true }));
   });

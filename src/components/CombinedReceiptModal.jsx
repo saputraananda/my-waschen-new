@@ -9,13 +9,20 @@ import {
   Upload,
   Loader2,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Search,
+  Plus,
+  Users
 } from 'lucide-react';
 import CascadingPaymentSelector, { resolvePaymentMethodString } from './CascadingPaymentSelector.jsx';
 import BackdatePaymentField, { paidDatePayload, toWibYmd } from './BackdatePaymentField.jsx';
 import PaymentProofFields from './PaymentProofFields.jsx';
 import PinVerifyModal from '../pages/Shift/PinVerifyModal.jsx';
 import { paymentProofOptional } from '../utils/authSession.js';
+import { formatWibDateTime } from '../utils/wib.js';
+
+/** Tanggal nota rapi WIB, mis. "08 Des 2026 13.16" (bukan ISO ...000Z) */
+const fmtNotaDate = (v) => formatWibDateTime(v, { month: 'short' }) || (v ? String(v) : '-');
 
 export default function CombinedReceiptModal({
   isOpen,
@@ -43,7 +50,14 @@ export default function CombinedReceiptModal({
   const [errorMessage, setErrorMessage] = useState('');
   const [showPayPinModal, setShowPayPinModal] = useState(false);
 
-  const unpaidOrders = useMemo(() => {
+  // Joinan: nota pelanggan lain yang ikut dibayar pelanggan ini
+  const [extraOrders, setExtraOrders] = useState([]);
+  const [joinQuery, setJoinQuery] = useState('');
+  const [joinResults, setJoinResults] = useState([]);
+  const [joinSearching, setJoinSearching] = useState(false);
+  const payerId = Number(customer?.dbId || customer?.id) || 0;
+
+  const ownUnpaidOrders = useMemo(() => {
     return outstandingOrders.filter((o) => {
       // Nota yang sudah diajukan hapus (Request Delete) tidak boleh ikut pelunasan gabungan
       if (o.isDeleteRequested || Number(o.is_delete_requested) === 1) return false;
@@ -52,6 +66,60 @@ export default function CombinedReceiptModal({
       return ps === 'Outstanding' || ps === 'DP' || (o.amount > (o.paidAmount || 0));
     });
   }, [outstandingOrders]);
+
+  const unpaidOrders = useMemo(() => [...ownUnpaidOrders, ...extraOrders], [ownUnpaidOrders, extraOrders]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const q = joinQuery.trim();
+    if (q.length < 3) {
+      setJoinResults([]);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      setJoinSearching(true);
+      try {
+        const res = await axios.get('/api/transactions/unpaid-search', {
+          params: { q, exclude_customer_id: payerId || undefined }
+        });
+        setJoinResults(res.data?.data || []);
+      } catch {
+        setJoinResults([]);
+      } finally {
+        setJoinSearching(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [joinQuery, isOpen, payerId]);
+
+  const addExtraOrder = (r) => {
+    const id = Number(r.id);
+    if (unpaidOrders.some((o) => Number(o.dbId || o.id) === id)) return;
+    setExtraOrders((prev) => [
+      ...prev,
+      {
+        dbId: id,
+        orderNo: r.order_no,
+        category: r.order_category,
+        amount: parseFloat(r.grand_total) || 0,
+        paidAmount: parseFloat(r.paid_amount) || 0,
+        paymentStatus: r.payment_status || 'Outstanding',
+        date: r.order_date || '-',
+        rawDate: r.order_date,
+        customerName: r.customer_name,
+        outletName: r.outlet_name,
+        isOtherCustomer: true
+      }
+    ]);
+    setSelectedOrderIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setJoinQuery('');
+    setJoinResults([]);
+  };
+
+  const removeExtraOrder = (id) => {
+    setExtraOrders((prev) => prev.filter((o) => o.dbId !== id));
+    setSelectedOrderIds((prev) => prev.filter((x) => x !== id));
+  };
 
   useEffect(() => {
     if (isOpen && (!paymentMethods || paymentMethods.length === 0)) {
@@ -63,14 +131,19 @@ export default function CombinedReceiptModal({
 
   useEffect(() => {
     if (isOpen) {
-      const allIds = unpaidOrders.map((o) => o.dbId || o.id);
+      const allIds = ownUnpaidOrders.map((o) => o.dbId || o.id);
       setSelectedOrderIds(allIds);
+      setExtraOrders([]);
+      setJoinQuery('');
+      setJoinResults([]);
       setErrorMessage('');
       setPaymentProofUrl('');
       setNotes('');
       setPaidDate('');
     }
-  }, [isOpen, unpaidOrders]);
+  }, [isOpen, ownUnpaidOrders]);
+
+  const hasJoinan = selectedOrders => selectedOrders.some((o) => o.isOtherCustomer);
 
   const selectedOrders = unpaidOrders.filter((o) =>
     selectedOrderIds.includes(o.dbId || o.id)
@@ -262,7 +335,7 @@ export default function CombinedReceiptModal({
                 Pelunasan Gabungan & Merged Nota
               </h3>
               <p className="text-[11px] text-rose-100/80">
-                {customer?.name ? `Pelanggan: ${customer.name}` : 'Satu kali bayar untuk beberapa nota tertunggak'}
+                {customer?.name ? `Pembayar: ${customer.name}` : 'Satu kali bayar untuk beberapa nota tertunggak'}
               </p>
             </div>
           </div>
@@ -309,7 +382,7 @@ export default function CombinedReceiptModal({
 
             {unpaidOrders.length === 0 ? (
               <div className="p-6 bg-slate-50 border border-slate-200 rounded-2xl text-center text-xs text-slate-400">
-                Pelanggan ini tidak memiliki nota tertunggak yang perlu dilunasi.
+                Pelanggan ini tidak punya nota tertunggak. Tambahkan nota pelanggan lain di bawah.
               </div>
             ) : (
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
@@ -341,8 +414,14 @@ export default function CombinedReceiptModal({
                               {o.category || o.orderCategory || 'Laundry'}
                             </span>
                           </div>
+                          {o.isOtherCustomer && (
+                            <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800">
+                              <Users className="h-3 w-3 shrink-0" />
+                              <span className="truncate">Milik {o.customerName || 'pelanggan lain'}</span>
+                            </span>
+                          )}
                           <span className="text-[10px] text-slate-400 block mt-0.5">
-                            Tanggal: {o.date || o.order_date || '-'}
+                            {fmtNotaDate(o.rawDate || o.order_date || o.date)}
                           </span>
                         </div>
                       </div>
@@ -354,8 +433,74 @@ export default function CombinedReceiptModal({
                         <span className="text-[10px] text-slate-400 block">
                           Total: Rp {grandTotal.toLocaleString('id-ID')}
                         </span>
+                        {o.isOtherCustomer && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeExtraOrder(id);
+                            }}
+                            className="mt-1 text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 rounded-2xl border border-dashed border-[#5f1340]/30 bg-[#5f1340]/[0.03] p-3">
+            <span className="flex items-center gap-1.5 text-xs font-black text-[#313030]">
+              <Users className="h-3.5 w-3.5 text-[#5f1340]" /> Bayarkan Nota Pelanggan Lain (Joinan)
+            </span>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={joinQuery}
+                onChange={(e) => setJoinQuery(e.target.value)}
+                placeholder="Cari no. nota, nama, atau HP pelanggan lain…"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-9 text-xs font-medium text-slate-800 focus:outline-hidden focus:border-[#5f1340]"
+              />
+              {joinSearching && (
+                <Loader2 className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-slate-400" />
+              )}
+            </div>
+            {joinQuery.trim().length >= 3 && !joinSearching && joinResults.length === 0 && (
+              <p className="px-1 text-[11px] text-slate-400">Tidak ada nota belum lunas yang cocok.</p>
+            )}
+            {joinResults.length > 0 && (
+              <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                {joinResults.map((r) => {
+                  const sisa = Math.max(0, (parseFloat(r.grand_total) || 0) - (parseFloat(r.paid_amount) || 0));
+                  const added = unpaidOrders.some((o) => Number(o.dbId || o.id) === Number(r.id));
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={added}
+                      onClick={() => addExtraOrder(r)}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left hover:border-[#5f1340] disabled:opacity-50 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-xs font-black text-[#313030]">{r.order_no}</span>
+                        <span className="block truncate text-[10px] text-slate-500">
+                          {r.customer_name || '-'} · {r.outlet_name} · {fmtNotaDate(r.order_date)}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs font-black text-rose-600">Rp {sisa.toLocaleString('id-ID')}</span>
+                        {added ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        ) : (
+                          <Plus className="h-4 w-4 text-[#5f1340]" />
+                        )}
+                      </div>
+                    </button>
                   );
                 })}
               </div>
@@ -371,8 +516,8 @@ export default function CombinedReceiptModal({
                 Rp {totalSelectedAmount.toLocaleString('id-ID')}
               </span>
             </div>
-            <span className="px-3 py-1 bg-amber-500 text-white text-xs font-black rounded-xl">
-              1 Kali Bayar
+            <span className="px-3 py-1 bg-amber-500 text-white text-xs font-black rounded-xl text-center">
+              {hasJoinan(selectedOrders) ? 'Joinan · 1x Bayar' : '1 Kali Bayar'}
             </span>
           </div>
 

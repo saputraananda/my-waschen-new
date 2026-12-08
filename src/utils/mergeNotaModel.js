@@ -59,7 +59,9 @@ export function buildMergeNotaModel(batchData, options = {}) {
 
   wrapNotaText(`Batch : ${batchNo}`).forEach((l) => rows.push(T(l, { bold: true })));
   wrapNotaText(`Tgl : ${formatBatchDate(batchData)}`).forEach((l) => rows.push(T(l)));
-  wrapNotaText(`Customer : ${customerName}`).forEach((l) => rows.push(T(l)));
+  // Joinan: ada nota milik pelanggan lain → pelanggan batch = pembayar
+  const isJoinan = itemsList.some((tx) => tx.paidByOther);
+  wrapNotaText(`${isJoinan ? 'Dibayar oleh' : 'Customer'} : ${customerName}`).forEach((l) => rows.push(T(l)));
   if (customerPhone) {
     wrapNotaText(`Telp : ${customerPhone}`).forEach((l) => rows.push(T(l)));
   }
@@ -74,6 +76,9 @@ export function buildMergeNotaModel(batchData, options = {}) {
       tx.amountPaidThisBatch ?? tx.allocated_amount ?? tx.grandTotal ?? tx.grand_total ?? 0
     );
     wrapNotaText(`${idx + 1}. ${orderNo}`).forEach((l) => rows.push(T(l, { bold: true })));
+    if (tx.paidByOther && tx.customerName) {
+      wrapNotaText(`   a.n. ${tx.customerName}`).forEach((l) => rows.push(T(l)));
+    }
     rows.push(T(padNotaRow(orderCat, rupiah(amtPaid))));
     rows.push(T('   LUNAS', { bold: true }));
   });

@@ -56,13 +56,18 @@ export const getPaymentLogs = async (req, res) => {
     const batchIds = [...new Set(logs.map((l) => Number(l.payment_batch_id)).filter(Boolean))];
     if (batchIds.length) {
       const [batchRows] = await myWaschenPool.query(
-        'SELECT id, batch_no, payment_proof_url FROM tr_payment_batch WHERE id IN (?)',
+        `SELECT b.id, b.batch_no, b.payment_proof_url, b.customer_id, c.name AS customer_name
+         FROM tr_payment_batch b
+         LEFT JOIN mst_customer c ON c.id = b.customer_id
+         WHERE b.id IN (?)`,
         [batchIds]
       );
       const [itemRows] = await myWaschenPool.query(
-        `SELECT bi.batch_id, bi.transaction_id, bi.allocated_amount, t.order_no
+        `SELECT bi.batch_id, bi.transaction_id, bi.allocated_amount, t.order_no,
+                t.customer_id, c.name AS customer_name
          FROM tr_payment_batch_item bi
          JOIN tr_transaction t ON t.id = bi.transaction_id
+         LEFT JOIN mst_customer c ON c.id = t.customer_id
          WHERE bi.batch_id IN (?)
          ORDER BY bi.id ASC`,
         [batchIds]
@@ -75,10 +80,16 @@ export const getPaymentLogs = async (req, res) => {
         log.batch_no = b.batch_no;
         log.batch_proof_url = b.payment_proof_url || null;
         log.batch_total = notas.reduce((s, i) => s + (Number(i.allocated_amount) || 0), 0);
+        // Pembayar batch (pelanggan yang membayar). Joinan = ada nota milik pelanggan lain.
+        log.batch_payer_id = b.customer_id || null;
+        log.batch_payer_name = b.customer_name || null;
+        log.batch_paid_by_other = Boolean(b.customer_id) && Number(b.customer_id) !== Number(order.customer_id);
         log.batch_notas = notas.map((i) => ({
           transaction_id: i.transaction_id,
           order_no: i.order_no,
           allocated_amount: Number(i.allocated_amount) || 0,
+          customer_id: i.customer_id,
+          customer_name: i.customer_name || null,
           is_self: Number(i.transaction_id) === Number(order.id)
         }));
       }
