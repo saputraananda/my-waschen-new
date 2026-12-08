@@ -30,7 +30,8 @@ import {
   Store,
   Loader2,
   LayoutList,
-  LayoutGrid
+  LayoutGrid,
+  CalendarDays
 } from 'lucide-react';
 import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMethod } from '../../../components/CascadingPaymentSelector.jsx';
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
@@ -92,6 +93,8 @@ export default function HistoryTransaction({
   const [rangeStart, setRangeStart] = useRememberedState('riwayat.rangeStart', '');
   const [rangeEnd, setRangeEnd] = useRememberedState('riwayat.rangeEnd', '');
   const [cutoffMonth, setCutoffMonth] = useRememberedState('riwayat.cutoffMonth', getCutoffMonthKey);
+  // Periode & urutan berdasarkan: 'created' = Buat Nota, 'settled' = Pelunasan
+  const [dateBy, setDateBy] = useRememberedState('riwayat.dateBy', 'created');
 
   // Ketik cari → tunggu sebentar baru tanya server
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchQuery.trim());
@@ -108,7 +111,7 @@ export default function HistoryTransaction({
   useEffect(() => {
     if (!filtersMounted.current) return;
     setPage(1);
-  }, [debouncedSearch, paymentFilter, activeFilterTab, selectedBranchFilter, dateMode, rangeStart, rangeEnd, cutoffMonth, pageSize, outletId]);
+  }, [debouncedSearch, paymentFilter, activeFilterTab, selectedBranchFilter, dateMode, rangeStart, rangeEnd, cutoffMonth, pageSize, outletId, dateBy]);
 
   // Ganti outlet di header → filter cabang ikut outlet baru
   useEffect(() => {
@@ -153,6 +156,7 @@ export default function HistoryTransaction({
         outlet_id: branchOutletId || undefined,
         date_from: dateWindow.start || undefined,
         date_to: dateWindow.end || undefined,
+        date_by: dateBy === 'settled' ? 'settled' : undefined,
         delete_requested: 'exclude',
         payment_status: !searchAllPeriods && paymentFilter !== 'Semua' ? paymentFilter : undefined,
         search: debouncedSearch || undefined,
@@ -182,7 +186,7 @@ export default function HistoryTransaction({
       if (seq === requestSeq.current) setTransactionsLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchOutletId, dateWindow.start, dateWindow.end, paymentFilter, debouncedSearch, page, pageSize]);
+  }, [branchOutletId, dateWindow.start, dateWindow.end, paymentFilter, debouncedSearch, page, pageSize, dateBy]);
 
   useEffect(() => {
     fetchTransactions();
@@ -861,8 +865,34 @@ export default function HistoryTransaction({
             ))}
           </div>
 
+        </div>
+
+        {/* Baris tanggal: dasar periode & urutan (Buat Nota / Pelunasan) + periode.
+            HP = bertumpuk penuh lebar; sm+ = satu baris di kiri. */}
+        <div className="mt-2 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <div
+            role="group"
+            aria-label="Periode & urutan berdasarkan tanggal"
+            className="grid grid-cols-2 sm:inline-flex shrink-0 rounded-xl border border-[#e0e0e0] bg-white overflow-hidden shadow-2xs"
+          >
+            {[['created', 'Tgl Buat Nota'], ['settled', 'Tgl Pelunasan']].map(([key, label], i) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={dateBy === key}
+                onClick={() => setDateBy(key)}
+                title={key === 'settled' ? 'Periode & urutan berdasarkan tanggal pelunasan' : 'Periode & urutan berdasarkan tanggal buat nota'}
+                className={`px-3 py-2 sm:py-1.5 text-[11px] sm:text-[10px] font-black whitespace-nowrap transition-colors cursor-pointer ${i > 0 ? 'border-l border-[#e0e0e0]' : ''} ${
+                  dateBy === key ? 'bg-[#5f1340] text-white' : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {/* Periode (redup = diabaikan selama mencari) */}
-          <div className={`xl:shrink-0 transition-opacity ${searchAllPeriods ? 'opacity-40' : ''}`} title={searchAllPeriods ? 'Diabaikan selama mencari' : undefined}>
+          <div className={`min-w-0 transition-opacity ${searchAllPeriods ? 'opacity-40' : ''}`} title={searchAllPeriods ? 'Diabaikan selama mencari' : undefined}>
             <DateModeFilter
               allowAll
               mode={dateMode}
@@ -873,7 +903,7 @@ export default function HistoryTransaction({
               onRangeEndChange={setRangeEnd}
               cutoffMonth={cutoffMonth}
               onCutoffMonthChange={setCutoffMonth}
-              className="w-full max-sm:[&>span]:hidden"
+              className="max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&>span]:hidden max-sm:[&>div:first-child]:col-span-2 max-sm:[&>div:first-child]:grid max-sm:[&>div:first-child]:grid-cols-3 max-sm:[&>div:first-child>button]:py-2 max-sm:[&>div:first-child>button]:text-[11px] max-sm:[&>input]:w-full max-sm:[&>input]:py-2 max-sm:[&>select]:w-full max-sm:[&>select]:py-2 max-sm:[&>button]:col-span-2 max-sm:[&>button]:justify-center max-sm:[&>button]:py-2"
             />
           </div>
         </div>
@@ -1545,7 +1575,7 @@ export default function HistoryTransaction({
                         selectedCustomer={paymentModalOrder}
                         grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
                       />
-                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={paymentModalOrder.rawDate} />
+                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={paymentModalOrder.rawDate} />
 
                       <PaymentAmountField
                         remaining={remainingOf(paymentModalOrder)}

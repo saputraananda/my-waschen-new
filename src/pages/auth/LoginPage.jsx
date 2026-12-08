@@ -164,6 +164,10 @@ export default function LoginPage() {
                     localStorage.setItem('homeOutletName', user.assignedOutletName || 'Waschen Laundry Citra Gran');
                 }
 
+                // Akun tanpa role di My Waschen wajib pilih outlet dulu (OutletPickGate)
+                if (user.hasMasterRole === false) localStorage.setItem('needsOutletPick', '1');
+                else localStorage.removeItem('needsOutletPick');
+
                 setWelcomeName(formatEmployeeName(user.fullName || user.username));
                 setIsSuccessModalOpen(true);
 
@@ -266,7 +270,7 @@ export default function LoginPage() {
 
                 {/* Brand Header */}
                 <div className="relative z-10">
-                    <img src={waschenLogo} alt="Waschen Laundry Logo" className="h-16 w-auto object-contain" />
+                    <img src={waschenLogo} alt="Waschen Laundry Logo" className="h-20 w-auto object-contain" />
                 </div>
 
                 {/* Carousel Slide (Aligned to Bottom) */}
@@ -317,7 +321,7 @@ export default function LoginPage() {
                     <img src={img1} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover opacity-45" />
                     <div className="absolute inset-0 bg-gradient-to-b from-[#3d0728]/70 via-[#5f1340]/75 to-[#f8f8f8]" />
                     <div className="relative h-full flex flex-col justify-center px-6 pt-[env(safe-area-inset-top)] pb-10">
-                        <img src={waschenLogoWhite} alt="Waschen Laundry" className="h-11 w-auto object-contain drop-shadow-lg" />
+                        <img src={waschenLogoWhite} alt="Waschen Laundry" className="h-20 w-auto max-w-[80%] self-center object-contain drop-shadow-lg" />
                     </div>
                 </div>
 
@@ -325,20 +329,15 @@ export default function LoginPage() {
                 <div className="relative z-10 -mt-8 lg:mt-0 grow lg:grow-0 flex flex-col px-4 sm:px-6 lg:px-0 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:pb-0">
                     <div className="w-full max-w-md mx-auto bg-white lg:bg-transparent rounded-3xl lg:rounded-none border border-[#e0e0e0] lg:border-0 shadow-xl lg:shadow-none p-6 sm:p-7 lg:p-0">
 
-                        {/* Form Header (Aligned with input width) */}
-                        <div className="mb-6 text-left">
-                            <span className="inline-block text-[10px] font-black text-[#5f1340] bg-[#5f1340]/[0.08] border border-[#5f1340]/15 rounded-md px-2 py-0.5 uppercase tracking-wider mb-2.5">
-                                Point of Sale
-                            </span>
-                            <h2 className="text-2xl lg:text-xl font-bold text-[#313030] tracking-tight">
-                                Welcome To My Waschen
+                        {/* Form Header — cukup nama aplikasi */}
+                        <div className="mb-6 flex items-center justify-center gap-2.5 lg:justify-start">
+                            <h2 className="text-[28px] font-black leading-none tracking-tight text-[#313030]">
+                                My <span className="text-[#5f1340]">Waschen</span>
                             </h2>
-                            <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                                Aplikasi Point of Sale Waschen Laundry — khusus untuk karyawan outlet.
-                            </p>
+                            <span className="rounded-lg bg-[#5f1340] px-2 py-1 text-[11px] font-black uppercase tracking-wider text-white">
+                                POS
+                            </span>
                         </div>
-
-
 
                         {/* Form Container */}
                         <form onSubmit={handleLogin} className="space-y-5">

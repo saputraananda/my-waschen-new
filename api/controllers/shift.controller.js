@@ -95,9 +95,17 @@ POTONG SALDO KOMPENSASI/PARTNERSHIP/KOL (bukan revenue): ${formatRp(split.nonRev
 
   const pettyOut = pettyExpenses || 0;
   const salesCashOut = salesCashExpenses || 0;
-  // Sisa aktual tunai = total pembayaran Tunai pada closing ini (sama dengan baris TUNAI).
+  // Sisa aktual tunai = total pembayaran Tunai pada closing ini (sama dengan baris TUNAI), disesuaikan
+  // pelunasan tunai backdate: revenue-nya ke tanggal bayar, uangnya tetap di laci & disetor shift ini.
   // Cash Modal (actual_cash) hanyalah uang kembalian di outlet, tidak ikut dilaporkan di sini.
-  const sisaTunai = tunai;
+  const backdateCashIn = Number(split.backdateCashIn) || 0;
+  const backdateCashOut = Number(split.backdateCashOut) || 0;
+  const sisaTunai = tunai + backdateCashIn - backdateCashOut;
+  const backdateLine = (backdateCashIn > 0 || backdateCashOut > 0)
+    ? `${backdateCashIn > 0 ? `TUNAI PELUNASAN BACKDATE (revenue tgl sebelumnya, uang disetor hari ini): ${formatRp(backdateCashIn)}
+` : ''}${backdateCashOut > 0 ? `TUNAI BACKDATE (revenue hari ini, uang disetor hari input): ${formatRp(backdateCashOut)}
+` : ''}`
+    : '';
   const sisaPetty = parseFloat(shift.actual_petty_cash) || 0;
 
   return `REPORT PENJUALAN OUTLET : ${outletName}
@@ -121,7 +129,7 @@ PENGELUARAN            : ${formatRp(pettyOut)}
 PENGELUARAN Gas & galon : ${formatRp(0)}
 PENGELUARAN Waschen : ${formatRp(0)}
 
-SISA AKTUAL TUNAI  : ${formatRp(sisaTunai)}
+${backdateLine}SISA AKTUAL TUNAI  : ${formatRp(sisaTunai)}
 SISA PETTY CASH : ${formatRp(sisaPetty)}
 
 "Dibuat otomatis Oleh Sistem"`;
@@ -646,7 +654,17 @@ export const getShiftTransactions = async (req, res) => {
         shiftId,
         total: enriched.length,
         verified: enriched.filter((t) => t.is_verified).length,
-        revenue: { tunai: rev.tunai, nonTunai: rev.nonTunai, total: rev.total, nonRevenue: rev.nonRevenue || 0, nonRevenueByMethod: rev.nonRevenueByMethod || {} }
+        revenue: {
+          tunai: rev.tunai,
+          nonTunai: rev.nonTunai,
+          total: rev.total,
+          nonRevenue: rev.nonRevenue || 0,
+          nonRevenueByMethod: rev.nonRevenueByMethod || {},
+          // Pelunasan tunai backdate: uang ada di laci shift ini walau revenue-nya tanggal lain
+          cashTunai: rev.cashTunai ?? rev.tunai,
+          backdateCashIn: rev.backdateCashIn || 0,
+          backdateCashOut: rev.backdateCashOut || 0
+        }
       }
     });
   } catch (error) {

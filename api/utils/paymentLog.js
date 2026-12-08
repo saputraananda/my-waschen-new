@@ -11,12 +11,13 @@ export const insertPaymentLog = async (connection, {
   paymentMethod,
   paymentProofUrl,
   notes,
-  cashierEmployeeId
+  cashierEmployeeId,
+  createdAt = null
 }) => {
   await connection.query(
     `INSERT INTO tr_payment_log
-     (transaction_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+     (transaction_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))`,
     [
       transactionId,
       logType,
@@ -24,7 +25,8 @@ export const insertPaymentLog = async (connection, {
       paymentMethod || null,
       paymentProofUrl || null,
       notes || null,
-      cashierEmployeeId || null
+      cashierEmployeeId || null,
+      createdAt || null
     ]
   );
 };

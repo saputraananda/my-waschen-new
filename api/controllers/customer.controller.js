@@ -314,9 +314,18 @@ export const getCustomers = async (req, res) => {
 
     // Cabang asal pelanggan; "Waschen Laundry X" dicocokkan ke "X". Pelanggan tanpa cabang tetap ikut.
     const branchKey = String(home_branch || '').trim().replace(/^waschen laundry\s+/i, '').replace(/^outlet\s+/i, '');
+    // Order Baru: begitu kasir mengetik, cari di SEMUA cabang (customer cabang lain jangan sampai dibuat dobel).
+    // Filter cabang hanya menyaring saat kolom cari kosong; saat mencari, cabang itu cuma diurutkan di atas.
+    const searchAllBranches = lite === '1' && Boolean(search && search.trim());
+    let branchFirst = '';
     if (branchKey && branchKey.toLowerCase() !== 'semua') {
-      sql += " AND (c.home_branch IS NULL OR c.home_branch = '' OR c.home_branch LIKE ?)";
-      params.push(`%${branchKey.replace(/[\\%_]/g, '\\$&')}%`);
+      const pattern = `%${branchKey.replace(/[\\%_]/g, '\\$&')}%`;
+      if (searchAllBranches) {
+        branchFirst = `(c.home_branch LIKE ${myWaschenPool.escape(pattern)}) DESC, `;
+      } else {
+        sql += " AND (c.home_branch IS NULL OR c.home_branch = '' OR c.home_branch LIKE ?)";
+        params.push(pattern);
+      }
     }
 
     if (outlet_id) {
@@ -334,7 +343,7 @@ export const getCustomers = async (req, res) => {
     const sortExpr = sortColumns[req.query.sort] || 'c.id';
     const sortDir = String(req.query.dir || '').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const orderBy = req.query.sort === 'picker'
-      ? `ORDER BY ${TIER_RANK_SQL}, c.total_spent DESC, c.id DESC`
+      ? `ORDER BY ${branchFirst}${TIER_RANK_SQL}, c.total_spent DESC, c.id DESC`
       : `ORDER BY ${sortExpr} ${sortDir}, c.id DESC`;
     if (!pageNum) {
       const listSql = lite === '1'

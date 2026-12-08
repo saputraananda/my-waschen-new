@@ -6,7 +6,7 @@ import { emitDashboardRefresh } from '../socket.js';
 import { applyTransactionSpendingUpdate } from '../utils/spendingTier.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
 import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl, attachProofToPaymentLog, getProofLock, replaceProofFile } from '../utils/paymentLog.js';
-import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
+import { resolvePaidAt, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
 import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLifecycleStatus, workStatusTabSql } from '../utils/workStatus.js';
 import { consumeServiceBom } from '../utils/inventoryStock.js';
 import { generateAccessCode } from '../utils/accessCode.js';
@@ -778,10 +778,18 @@ export const getTransactions = async (req, res) => {
     const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     const dateFrom = dateRe.test(String(req.query.date_from || '')) ? req.query.date_from : null;
     const dateTo = dateRe.test(String(req.query.date_to || '')) ? req.query.date_to : null;
+    // date_by=settled: periode & urutan memakai tanggal pelunasan (settled_at, atau paid_at bila nota
+    // langsung Lunas) — default tanggal buat nota.
+    const SETTLED_EXPR = "COALESCE(t.settled_at, CASE WHEN t.payment_status = 'Lunas' THEN t.paid_at END)";
+    const bySettled = req.query.date_by === 'settled';
+    const dateCol = bySettled ? SETTLED_EXPR : 't.order_date';
+    const orderSql = bySettled
+      ? `(${SETTLED_EXPR} IS NULL) ASC, ${SETTLED_EXPR} DESC, t.id DESC`
+      : 't.order_date DESC, t.id DESC';
     if (dateFrom || dateTo) {
       const parts = [];
-      if (dateFrom) { parts.push('t.order_date >= ?'); params.push(`${dateFrom} 00:00:00`); }
-      if (dateTo) { parts.push('t.order_date < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(`${dateTo} 00:00:00`); }
+      if (dateFrom) { parts.push(`${dateCol} >= ?`); params.push(`${dateFrom} 00:00:00`); }
+      if (dateTo) { parts.push(`${dateCol} < DATE_ADD(?, INTERVAL 1 DAY)`); params.push(`${dateTo} 00:00:00`); }
       const keepDel = req.query.include_delete_requested === '1' ? ' OR t.is_delete_requested = 1' : '';
       sql += ` AND ((${parts.join(' AND ')})${keepDel})`;
     }
@@ -870,14 +878,14 @@ export const getTransactions = async (req, res) => {
         `${selectPart}      FROM tr_transaction t
          JOIN (
            SELECT t.id FROM tr_transaction t${searchJoins} ${wherePart}
-           ORDER BY t.order_date DESC, t.id DESC
+           ORDER BY ${orderSql}
            LIMIT ? OFFSET ?
          ) pg ON pg.id = t.id
-${joinPart}      ORDER BY t.order_date DESC, t.id DESC`,
+${joinPart}      ORDER BY ${orderSql}`,
         [...params, pageSize, (page - 1) * pageSize]
       );
     } else {
-      sql += ' ORDER BY t.order_date DESC, t.id DESC';
+      sql += ` ORDER BY ${orderSql}`;
       if (limit) {
         sql += ' LIMIT ?';
         params.push(parseInt(limit));
@@ -2233,7 +2241,8 @@ export const settlePaymentBatch = async (req, res) => {
 
     const paid = await resolvePaidAt(connection, {
       paidDate,
-      transactionIds: lockedOrders.map(({ order }) => order.id)
+      transactionIds: lockedOrders.map(({ order }) => order.id),
+      paymentMethod
     });
     if (paid.error) {
       await connection.rollback();
@@ -2292,8 +2301,8 @@ export const settlePaymentBatch = async (req, res) => {
 
       await connection.query(
         `INSERT INTO tr_payment_log 
-         (transaction_id, payment_batch_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (transaction_id, payment_batch_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))`,
         [
           order.id,
           batchId,
@@ -2302,7 +2311,8 @@ export const settlePaymentBatch = async (req, res) => {
           paymentMethod,
           paymentProofUrl,
           `Pelunasan gabungan #${batchNo}${backdateNote(paid)}`,
-          cashierEmployeeId
+          cashierEmployeeId,
+          paymentLogCreatedAt(paid)
         ]
       );
 

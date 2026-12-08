@@ -6,7 +6,7 @@ import { emitDashboardRefresh } from '../socket.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
 import { getWalletBalances } from '../utils/wallet.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
-import { resolvePaidAt, backdateNote } from '../utils/backdatePayment.js';
+import { resolvePaidAt, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
 import {
   insertPaymentLog,
   buildPaymentProofUrl,
@@ -51,6 +51,38 @@ export const getPaymentLogs = async (req, res) => {
     );
 
     await fillFallbackNames(logs, 'cashier_employee_id', 'cashier_name');
+
+    // Pelunasan gabungan: sertakan nomor batch, bukti batch, dan nota lain yang ikut dibayar
+    const batchIds = [...new Set(logs.map((l) => Number(l.payment_batch_id)).filter(Boolean))];
+    if (batchIds.length) {
+      const [batchRows] = await myWaschenPool.query(
+        'SELECT id, batch_no, payment_proof_url FROM tr_payment_batch WHERE id IN (?)',
+        [batchIds]
+      );
+      const [itemRows] = await myWaschenPool.query(
+        `SELECT bi.batch_id, bi.transaction_id, bi.allocated_amount, t.order_no
+         FROM tr_payment_batch_item bi
+         JOIN tr_transaction t ON t.id = bi.transaction_id
+         WHERE bi.batch_id IN (?)
+         ORDER BY bi.id ASC`,
+        [batchIds]
+      );
+      const batchMap = new Map(batchRows.map((b) => [Number(b.id), b]));
+      for (const log of logs) {
+        const b = batchMap.get(Number(log.payment_batch_id));
+        if (!b) continue;
+        const notas = itemRows.filter((i) => Number(i.batch_id) === Number(b.id));
+        log.batch_no = b.batch_no;
+        log.batch_proof_url = b.payment_proof_url || null;
+        log.batch_total = notas.reduce((s, i) => s + (Number(i.allocated_amount) || 0), 0);
+        log.batch_notas = notas.map((i) => ({
+          transaction_id: i.transaction_id,
+          order_no: i.order_no,
+          allocated_amount: Number(i.allocated_amount) || 0,
+          is_self: Number(i.transaction_id) === Number(order.id)
+        }));
+      }
+    }
 
     let settledByName = null;
     if (order.settled_by_employee_id) {
@@ -144,6 +176,46 @@ export const uploadPaymentProof = async (req, res) => {
         oldUrl: order.payment_proof_url,
         newUrl: proofUrl
       });
+    }
+
+    // Pelunasan gabungan: bukti yang menyusul di satu nota ikut mengisi nota lain di batch yang sama
+    // (hanya yang masih kosong — bukti yang sudah ada tidak ditimpa).
+    const [batchLogs] = await myWaschenPool.query(
+      `SELECT DISTINCT payment_batch_id FROM tr_payment_log
+       WHERE transaction_id = ? AND payment_batch_id IS NOT NULL AND payment_proof_url = ?`,
+      [order.id, proofUrl]
+    );
+    for (const { payment_batch_id: batchId } of batchLogs) {
+      await myWaschenPool.query(
+        `UPDATE tr_payment_batch SET payment_proof_url = ?
+         WHERE id = ? AND (payment_proof_url IS NULL OR payment_proof_url = '')`,
+        [proofUrl, batchId]
+      );
+      const [siblings] = await myWaschenPool.query(
+        `SELECT DISTINCT pl.transaction_id, t.outlet_id FROM tr_payment_log pl
+         JOIN tr_transaction t ON t.id = pl.transaction_id
+         WHERE pl.payment_batch_id = ? AND pl.transaction_id <> ?
+           AND pl.log_type IN ('DP', 'Lunas', 'Pelunasan') AND pl.amount > 0
+           AND (pl.payment_proof_url IS NULL OR pl.payment_proof_url = '')`,
+        [batchId, order.id]
+      );
+      if (!siblings.length) continue;
+      const ids = siblings.map((r) => r.transaction_id);
+      await myWaschenPool.query(
+        `UPDATE tr_payment_log SET payment_proof_url = ?
+         WHERE payment_batch_id = ? AND transaction_id IN (?)
+           AND log_type IN ('DP', 'Lunas', 'Pelunasan') AND amount > 0
+           AND (payment_proof_url IS NULL OR payment_proof_url = '')`,
+        [proofUrl, batchId, ids]
+      );
+      await myWaschenPool.query(
+        `UPDATE tr_transaction SET payment_proof_url = ?, updated_at = NOW()
+         WHERE id IN (?) AND (payment_proof_url IS NULL OR payment_proof_url = '')`,
+        [proofUrl, ids]
+      );
+      for (const s of siblings) {
+        emitDashboardRefresh('transaction:updated', { outletId: s.outlet_id, transactionId: s.transaction_id });
+      }
     }
 
     emitDashboardRefresh('transaction:updated', { outletId: order.outlet_id, transactionId: order.id });
@@ -309,7 +381,11 @@ export const updateTransactionPayment = async (req, res) => {
     const newPaid = Math.round((currentPaid + payNow) * 100) / 100;
     const newRemaining = Math.round(Math.max(0, grandTotal - newPaid) * 100) / 100;
 
-    const paid = await resolvePaidAt(connection, { paidDate, transactionIds: [order.id] });
+    const paid = await resolvePaidAt(connection, {
+      paidDate,
+      transactionIds: [order.id],
+      paymentMethod: paymentMethod || order.payment_method || 'Tunai'
+    });
     if (paid.error) {
       await connection.rollback();
       return res.status(400).json({ success: false, message: paid.error });
@@ -337,7 +413,8 @@ export const updateTransactionPayment = async (req, res) => {
       notes: (notes || (isPartial
         ? `Bayar sebagian nota ${order.order_no} (sisa Rp ${newRemaining.toLocaleString('id-ID')})`
         : `Pelunasan nota ${order.order_no}`)) + backdateNote(paid),
-      cashierEmployeeId: settlerId
+      cashierEmployeeId: settlerId,
+      createdAt: paymentLogCreatedAt(paid)
     });
 
     const proofUrl = paymentProofUrl || order.payment_proof_url;

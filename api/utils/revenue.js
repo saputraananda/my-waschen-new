@@ -133,7 +133,55 @@ export async function getRevenueSplit({ outletId, from, to = null }, conn = myWa
     else nonTunai += amount;
   }
   const nonRev = await getNonRevenueSplit({ outletId, from, to: until }, conn);
-  return { tunai, nonTunai, total: tunai + nonTunai, notaCount: num(cnt?.n), byMethod, nonRevenue: nonRev.total, nonRevenueByMethod: nonRev.byMethod };
+  const adj = await getBackdateCashAdjust({ outletId, from, to: until }, conn);
+  return {
+    tunai,
+    nonTunai,
+    total: tunai + nonTunai,
+    // Uang tunai fisik yang diterima (laci / setoran) di rentang ini — beda dari revenue tunai hanya
+    // bila ada pelunasan tunai backdate (revenue ke tanggal bayar, uang ke shift saat diinput).
+    cashTunai: tunai + adj.cashIn - adj.cashOut,
+    backdateCashIn: adj.cashIn,
+    backdateCashOut: adj.cashOut,
+    notaCount: num(cnt?.n),
+    byMethod,
+    nonRevenue: nonRev.total,
+    nonRevenueByMethod: nonRev.byMethod
+  };
+}
+
+/**
+ * Waktu uang benar-benar diterima/diinput. Pelunasan backdate: created_at = tanggal bayar (revenue),
+ * waktu input asli ada di catatan "[Backdate: dibayar YYYY-MM-DD, diinput YYYY-MM-DD HH:MM(:SS)]".
+ */
+export const RECEIVED_AT_SQL = (a = 'pl') => `(CASE WHEN ${a}.notes LIKE '%[Backdate:%diinput %' THEN COALESCE(
+    STR_TO_DATE(SUBSTRING(${a}.notes, LOCATE('diinput ', ${a}.notes) + 8, 19), '%Y-%m-%d %H:%i:%s'),
+    STR_TO_DATE(SUBSTRING(${a}.notes, LOCATE('diinput ', ${a}.notes) + 8, 16), '%Y-%m-%d %H:%i')
+  ) ELSE ${a}.created_at END)`;
+
+/**
+ * Pelunasan TUNAI backdate (keputusan user 2026-12-08): revenue ikut tanggal bayar, tetapi uangnya
+ * tetap kas laci & wajib setor di shift saat diinput.
+ * cashIn  = tunai backdate yang DIINPUT di rentang ini tapi revenue-nya di tanggal lain.
+ * cashOut = tunai backdate yang revenue-nya di rentang ini tapi diinput di luar rentang.
+ */
+export async function getBackdateCashAdjust({ outletId, from, to = null }, conn = myWaschenPool) {
+  const until = to || '9999-12-31 23:59:59';
+  const [[row]] = await conn.query(
+    `SELECT
+       COALESCE(SUM(CASE WHEN x.recv BETWEEN ? AND ? AND NOT (x.created_at BETWEEN ? AND ?) THEN x.amount END), 0) AS cash_in,
+       COALESCE(SUM(CASE WHEN x.created_at BETWEEN ? AND ? AND NOT (x.recv BETWEEN ? AND ?) THEN x.amount END), 0) AS cash_out
+     FROM (
+       SELECT pl.amount, pl.created_at, ${RECEIVED_AT_SQL('pl')} AS recv
+       FROM tr_payment_log pl
+       JOIN tr_transaction t ON t.id = pl.transaction_id
+       WHERE pl.notes LIKE '%[Backdate:%' AND pl.log_type IN ${REVENUE_LOG_TYPES} AND pl.amount > 0
+         AND ${TUNAI_SQL('pl.payment_method')}
+         AND t.outlet_id = ? AND t.is_delete_requested = 0
+     ) x`,
+    [from, until, from, until, from, until, from, until, outletId]
+  );
+  return { cashIn: num(row?.cash_in), cashOut: num(row?.cash_out) };
 }
 
 /**

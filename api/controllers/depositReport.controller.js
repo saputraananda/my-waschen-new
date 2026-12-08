@@ -30,7 +30,9 @@ const attachCashRevenue = async (row) => {
   const reported = parseReportTunai(row.report_text);
   let cash = null;
   try {
-    cash = (await getShiftRevenue(row)).tunai;
+    // Uang tunai fisik shift ini (termasuk pelunasan tunai backdate yang diinput di shift ini)
+    const rev = await getShiftRevenue(row);
+    cash = rev.cashTunai ?? rev.tunai;
   } catch (_) {
     cash = reported;
   }

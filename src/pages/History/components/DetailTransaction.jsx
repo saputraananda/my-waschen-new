@@ -739,7 +739,7 @@ export default function DetailTransaction() {
         key: `log-${l.id}`,
         logId: l.id,
         url: l.payment_proof_url,
-        label: l.log_type,
+        label: l.batch_no ? `${l.log_type} · Gabungan` : l.log_type,
         voided: l.log_type === 'Dibatalkan',
         amount: fmtRp(l.amount),
         date: l.created_at ? formatDateId(l.created_at) : ''
@@ -767,6 +767,10 @@ export default function DetailTransaction() {
     if (active.every((l) => l.payment_proof_url)) return true;
     return !!notaProof && !active.some((l) => l.payment_proof_url === notaProof);
   })();
+  // Pembayaran lewat Pelunasan Gabungan (satu kartu per batch, yang tidak dibatalkan)
+  const combinedPayments = payHistory.filter(
+    (l, i, arr) => l.batch_no && l.log_type !== 'Dibatalkan' && arr.findIndex((x) => x.batch_no === l.batch_no) === i
+  );
   const remaining = Math.max(0, (order?.grandTotal || 0) - (order?.paidAmount || 0));
   const pricing = getNotaPricing({ ...order, items });
 
@@ -1042,6 +1046,9 @@ export default function DetailTransaction() {
                                     : log.log_type === 'DP' ? 'bg-amber-100 text-amber-800'
                                       : 'bg-emerald-100 text-emerald-700'
                                 }`}>{label}</span>
+                                {log.batch_no && (
+                                  <span className="inline-block px-1.5 py-px rounded-md font-black mr-1 bg-[#5f1340]/10 text-[#5f1340]">Gabungan</span>
+                                )}
                                 <span className="text-slate-500">
                                   {formatEmployeeName(log.cashier_name)}{log.payment_method ? ` · ${log.payment_method}` : ''}
                                   {log.created_at ? ` · ${formatDateId(log.created_at)}` : ''}
@@ -1094,6 +1101,41 @@ export default function DetailTransaction() {
                   />
                 </div>
               </div>
+
+              {combinedPayments.map((log) => {
+                const others = (log.batch_notas || []).filter((n) => !n.is_self);
+                const fmt = (v) => `Rp ${(parseFloat(v) || 0).toLocaleString('id-ID')}`;
+                return (
+                  <div key={`batch-${log.id}`} className="mt-3 p-3.5 rounded-2xl border border-[#5f1340]/25 bg-[#5f1340]/[0.04]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wide text-[#5f1340]">Pelunasan Gabungan</span>
+                      <span className="text-[10px] font-bold text-slate-500">#{log.batch_no}</span>
+                    </div>
+                    <p className="mt-1 text-sm font-bold leading-snug text-[#313030]">
+                      Nota ini {log.log_type === 'DP' ? 'dibayar' : 'Lunas'} dengan Pelunasan Gabungan bersama{' '}
+                      {others.length ? others.map((n, i) => (
+                        <span key={n.transaction_id}>
+                          {i > 0 && (i === others.length - 1 ? ' dan ' : ', ')}
+                          <span className="font-black text-[#5f1340]">{n.order_no}</span>
+                        </span>
+                      )) : 'nota lain'}
+                      .
+                    </p>
+                    <div className="mt-2 space-y-0.5 text-[11px] text-slate-600">
+                      {(log.batch_notas || []).map((n) => (
+                        <div key={n.transaction_id} className="flex justify-between gap-2">
+                          <span className={n.is_self ? 'font-black text-[#313030]' : ''}>{n.order_no}{n.is_self ? ' (nota ini)' : ''}</span>
+                          <span className="tabular-nums font-bold">{fmt(n.allocated_amount)}</span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between gap-2 border-t border-[#5f1340]/15 pt-1 font-black text-[#5f1340]">
+                        <span>Total dibayar{log.payment_method ? ` · ${log.payment_method}` : ''}</span>
+                        <span className="tabular-nums">{fmt(log.batch_total)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
 
               <div className={`mt-3 p-3.5 bg-[#f8f8f8] border border-[#e0e0e0] rounded-2xl ${proofBusy ? 'opacity-60 pointer-events-none' : ''}`}>
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -1568,7 +1610,7 @@ export default function DetailTransaction() {
                         selectedCustomer={order}
                         grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || remaining || order.grandTotal}
                       />
-                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={order.rawDate} />
+                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={order.rawDate} />
                       <PaymentAmountField
                         remaining={lockedPayAmount()}
                         mode={payMode}

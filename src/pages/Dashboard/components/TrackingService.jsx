@@ -1083,7 +1083,7 @@ export default function TrackingService({
                         selectedCustomer={paymentModalOrder}
                         grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
                       />
-                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={paymentModalOrder.rawDate} />
+                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={paymentModalOrder.rawDate} />
 
                       <PaymentAmountField
                         remaining={remainingOf(paymentModalOrder)}

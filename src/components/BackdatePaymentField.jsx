@@ -39,9 +39,11 @@ const fmtLong = (ymd) => new Date(`${ymd}T00:00:00`).toLocaleDateString('id-ID',
  * Pilihan tanggal bayar untuk modal pelunasan. Hanya tampil bila admin mengizinkan bayar backdate.
  * value '' = hari ini. minDate = tanggal nota (tidak boleh bayar sebelum nota dibuat).
  */
-export default function BackdatePaymentField({ value, onChange, minDate }) {
+export default function BackdatePaymentField({ value, onChange, minDate, paymentMethod }) {
   const enabled = useBackdateSetting(true);
   const today = todayWib();
+  // Tunai boleh backdate: revenue ke tanggal bayar, tetapi uangnya tetap di laci & disetor shift hari ini
+  const isTunai = /tunai|cash/i.test(String(paymentMethod || ''));
 
   // Setelan dimatikan saat modal terbuka → kembali ke hari ini
   useEffect(() => {
@@ -83,6 +85,11 @@ export default function BackdatePaymentField({ value, onChange, minDate }) {
           ? `Backdate: pelunasan dicatat tanggal ${fmtLong(current)}.`
           : 'Pelunasan dicatat hari ini. Ubah tanggal bila pembayaran terjadi di hari sebelumnya.'}
       </p>
+      {backdated && isTunai && (
+        <p className="text-[10px] font-bold mt-1 text-amber-900">
+          Tunai: revenue masuk tanggal {fmtLong(current)}, tetapi uangnya dihitung di laci shift hari ini dan wajib ikut disetor.
+        </p>
+      )}
     </div>
   );
 }

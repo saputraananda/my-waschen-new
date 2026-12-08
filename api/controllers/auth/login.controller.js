@@ -76,6 +76,8 @@ export const loginUser = async (req, res) => {
 
     // Fetch assigned role and outlet from my_waschen
     let assignedRole = null;
+    // Tanpa baris mst_role (mis. Manajemen) → POS mewajibkan pilih outlet setiap login
+    let hasMasterRole = false;
     let assignedOutletId = null;
     let assignedOutletName = null;
     let assignedOutletFlags = null;
@@ -86,6 +88,7 @@ export const loginUser = async (req, res) => {
         [user.employee_id]
       );
       if (roleRows.length > 0) {
+        hasMasterRole = true;
         assignedRole = roleRows[0].role;
         assignedOutletId = roleRows[0].outlet_id;
         if (!user.full_name && roleRows[0].employee_name) {
@@ -169,6 +172,7 @@ export const loginUser = async (req, res) => {
         department: user.department_name || 'Waschen Laundry',
         profilePath: user.profile_path || user.avatar,
         assignedRole,
+        hasMasterRole,
         assignedOutletId,
         assignedOutletName,
         // { is_drop_point, is_active, requires_shift } outlet asal staf (null bila tidak ada)

@@ -103,6 +103,11 @@ export default function SelectCustomer({
           </div>
         </div>
 
+        {customerSearch.trim() && (
+          <p className="text-[11px] font-bold text-[#5f1340]">
+            Mencari di semua cabang — cek dulu sebelum membuat customer baru.
+          </p>
+        )}
         {/* Filter Row: Search, Branch, Tier */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="relative md:col-span-5 flex items-center">

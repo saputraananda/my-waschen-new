@@ -16,7 +16,8 @@ const AUTH_KEYS = [
   'eventOutlet',
   'eventOutlets',
   'homeOutletId',
-  'homeOutletName'
+  'homeOutletName',
+  'needsOutletPick'
 ];
 
 const SHIFT_KEYS = [

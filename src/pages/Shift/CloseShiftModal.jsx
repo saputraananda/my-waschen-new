@@ -26,6 +26,8 @@ export default function CloseShiftModal({
   const [actualCash, setActualCash] = useState('');
   const [actualPetty, setActualPetty] = useState('');
   const [revenueTunai, setRevenueTunai] = useState('');
+  // Pelunasan tunai backdate: revenue ke tanggal lain, uangnya ada di laci shift ini (wajib setor)
+  const [backdateCash, setBackdateCash] = useState({ in: 0, out: 0 });
   const [revenueNonTunai, setRevenueNonTunai] = useState('');
   // Potong Saldo Kompensasi/Partnership/KOL: bukan revenue, tetap tanggung jawab shift
   const [nonRevenue, setNonRevenue] = useState(0);
@@ -126,6 +128,10 @@ export default function CloseShiftModal({
         setRevenueTunai(formatRupiah(String(Math.round(tunai))));
         setRevenueNonTunai(formatRupiah(String(Math.round(nonTunai))));
         setNonRevenue(Number(res.data.meta?.revenue?.nonRevenue) || 0);
+        setBackdateCash({
+          in: Number(res.data.meta?.revenue?.backdateCashIn) || 0,
+          out: Number(res.data.meta?.revenue?.backdateCashOut) || 0
+        });
       }
     } catch (err) {
       setError(err.response?.data?.message || err.message);
@@ -505,6 +511,16 @@ export default function CloseShiftModal({
                   onChange={(e) => setRevenueTunai(formatRupiah(e.target.value))}
                   className="w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl font-black text-sm outline-none focus:border-[#5f1340]"
                 />
+                {backdateCash.in > 0 && (
+                  <p className="mt-1 text-[10px] font-bold leading-snug text-amber-700">
+                    + Tunai pelunasan backdate Rp {Math.round(backdateCash.in).toLocaleString('id-ID')} (revenue tanggal sebelumnya) — uangnya ada di laci & wajib ikut disetor.
+                  </p>
+                )}
+                {backdateCash.out > 0 && (
+                  <p className="mt-1 text-[10px] font-bold leading-snug text-slate-500">
+                    Termasuk tunai backdate Rp {Math.round(backdateCash.out).toLocaleString('id-ID')} yang uangnya disetor di hari input, bukan di laci shift ini.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Revenue Non Tunai *</label>

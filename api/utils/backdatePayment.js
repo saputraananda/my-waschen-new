@@ -4,8 +4,12 @@ import { myWaschenPool } from '../db/pool.js';
  * Bayar Backdate: admin Super App (Master Data › Metode Pembayaran) bisa mengizinkan kasir memilih
  * tanggal pelunasan di masa lalu. Setelan disimpan di mst_payment_backdate (satu baris, id = 1).
  *
- * Yang di-backdate hanya tr_transaction.paid_at & settled_at (tanggal pengakuan revenue).
- * tr_payment_log.created_at tetap waktu input, supaya uang tetap masuk Daily Report shift yang sedang buka.
+ * Yang di-backdate: tr_transaction.paid_at & settled_at DAN tr_payment_log.created_at (keputusan user
+ * 2026-12-08): revenue & Daily Report mengikuti tanggal bayar, bukan tanggal input. Jamnya dijepit ke
+ * dalam shift outlet di tanggal itu (bila ada) supaya masuk Daily Report shift hari tersebut.
+ * Waktu input asli tetap tercatat di catatan log ("diinput ...").
+ * Tunai boleh backdate: revenue ke tanggal bayar, tetapi uangnya tetap kas laci & setoran shift saat
+ * diinput (utils/revenue.js getBackdateCashAdjust membaca waktu input dari catatan).
  */
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -26,7 +30,7 @@ export const isBackdatePaymentEnabled = async (db = myWaschenPool) => {
  * - tanggal lampau → hanya bila diizinkan; tidak boleh sebelum tanggal nota
  * Return { error } bila ditolak.
  */
-export const resolvePaidAt = async (connection, { paidDate, transactionIds = [] }) => {
+export const resolvePaidAt = async (connection, { paidDate, transactionIds = [], paymentMethod = '' }) => {
   const raw = String(paidDate || '').trim();
   if (!raw) return { sql: 'NOW()', params: [], backdated: false };
   if (!YMD.test(raw)) return { error: 'Format tanggal bayar tidak valid (YYYY-MM-DD)' };
@@ -52,9 +56,30 @@ export const resolvePaidAt = async (connection, { paidDate, transactionIds = [] 
     }
   }
 
-  // Jam tetap jam input supaya urutan dalam sehari wajar
-  return { sql: 'TIMESTAMP(?, CURTIME())', params: [raw], backdated: true, date: raw };
+  // Jam = jam input, dijepit ke dalam shift outlet pada tanggal itu supaya masuk Daily Report hari tsb
+  const [[{ now }]] = await connection.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
+  let paidAt = `${raw} ${now.slice(11)}`;
+  if (transactionIds.length) {
+    const [[o]] = await connection.query('SELECT outlet_id FROM tr_transaction WHERE id = ? LIMIT 1', [transactionIds[0]]);
+    if (o?.outlet_id) {
+      const [[shift]] = await connection.query(
+        `SELECT DATE_FORMAT(opened_at, '%Y-%m-%d %H:%i:%s') AS opened,
+                DATE_FORMAT(closed_at, '%Y-%m-%d %H:%i:%s') AS closed
+         FROM tr_cashier_shift
+         WHERE outlet_id = ? AND opened_at >= ? AND opened_at < DATE_ADD(?, INTERVAL 1 DAY)
+         ORDER BY opened_at DESC LIMIT 1`,
+        [o.outlet_id, raw, raw]
+      );
+      if (shift?.opened && paidAt < shift.opened) paidAt = shift.opened;
+      if (shift?.closed && paidAt > shift.closed) paidAt = shift.closed;
+    }
+  }
+  return { sql: '?', params: [paidAt], backdated: true, date: raw, paidAt, inputAt: now };
 };
 
-/** Catatan audit di log pembayaran untuk pelunasan backdate. */
-export const backdateNote = (paid) => (paid?.backdated ? ` [Backdate: dibayar ${paid.date}]` : '');
+/** Catatan audit di log pembayaran untuk pelunasan backdate (waktu input asli tetap tercatat). */
+export const backdateNote = (paid) =>
+  (paid?.backdated ? ` [Backdate: dibayar ${paid.date}, diinput ${paid.inputAt || '-'}]` : '');
+
+/** created_at log pembayaran: tanggal bayar backdate, atau null (= NOW() bawaan tabel). */
+export const paymentLogCreatedAt = (paid) => (paid?.backdated ? paid.paidAt : null);

@@ -395,7 +395,7 @@ export default function CombinedReceiptModal({
             </div>
 
             <div className="sm:col-span-2">
-              <BackdatePaymentField value={paidDate} onChange={setPaidDate} minDate={latestOrderDate} />
+              <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={latestOrderDate} />
             </div>
 
             <div className="space-y-1.5">
