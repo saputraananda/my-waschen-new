@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { FileText, X, Maximize2 } from 'lucide-react';
+import ImageLightbox from './ImageLightbox.jsx';
 
 /**
  * Pratinjau file bukti bayar yang baru dipilih (sebelum diunggah).
@@ -17,13 +17,6 @@ export default function ProofFilePreview({ file, onRemove }) {
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [file]);
-
-  useEffect(() => {
-    if (!zoom) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setZoom(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [zoom]);
 
   if (!file || !url) return null;
 
@@ -72,24 +65,8 @@ export default function ProofFilePreview({ file, onRemove }) {
         )}
       </div>
 
-      {zoom && !isPdf && createPortal(
-        <div
-          className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-4"
-          onClick={() => setZoom(false)}
-        >
-          <div className="relative max-w-[min(94vw,720px)] max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
-            <img src={url} alt="Bukti bayar" className="max-w-full max-h-[90vh] rounded-xl object-contain bg-white" />
-            <button
-              type="button"
-              onClick={() => setZoom(false)}
-              aria-label="Tutup"
-              className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white grid place-items-center cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>,
-        document.body
+      {zoom && !isPdf && (
+        <ImageLightbox src={url} alt="Bukti bayar" title={file.name || 'Bukti bayar'} onClose={() => setZoom(false)} />
       )}
     </>
   );

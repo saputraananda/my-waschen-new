@@ -6,6 +6,7 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { ClipboardCheck, Camera, Images, QrCode, X, Loader2, Truck, Store, MessageCircle, CheckCircle2, XCircle, PauseCircle, Plus, Trash2, ChevronDown, StickyNote } from 'lucide-react';
 import HeaderNav from '../../../components/HeaderNav';
 import QcCameraModal from '../../../components/QcCameraModal.jsx';
+import ImageLightbox from '../../../components/ImageLightbox.jsx';
 import { extractOrderNo } from '../../../utils/extractOrderNo.js';
 import { burnQcPhoto, buildQcPhotoLines } from '../../../utils/qcPhotoStamp.js';
 import { customerPickLabel } from '../../../utils/customerPickLabel.js';
@@ -1293,19 +1294,12 @@ export default function QCFrontDeliv() {
       )}
 
       {photoPreview && (
-        <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4" onClick={() => setPhotoPreview(null)}>
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#e0e0e0] w-full max-w-lg max-h-[100dvh] overflow-hidden pb-[env(safe-area-inset-bottom)]" onClick={(e) => e.stopPropagation()}>
-            <div className="px-4 py-3 border-b border-[#e0e0e0] flex items-center justify-between">
-              <p className="text-sm font-black truncate pr-3">{photoPreview.title}</p>
-              <button type="button" onClick={() => setPhotoPreview(null)} aria-label="Tutup preview" className="w-8 h-8 rounded-xl border border-[#e0e0e0] grid place-items-center shrink-0">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-3">
-              <img src={photoPreview.url} alt={photoPreview.title} className="w-full h-auto max-h-[72vh] object-contain rounded-2xl bg-[#f8f8f8]" />
-            </div>
-          </div>
-        </div>
+        <ImageLightbox
+          src={photoPreview.url}
+          alt={photoPreview.title}
+          title={photoPreview.title}
+          onClose={() => setPhotoPreview(null)}
+        />
       )}
     </div>
   );

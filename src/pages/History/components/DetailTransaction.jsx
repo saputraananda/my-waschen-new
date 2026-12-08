@@ -18,6 +18,7 @@ import BackdatePaymentField, { paidDatePayload } from '../../../components/Backd
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
 import TransactionBarcodeCard from '../../../components/TransactionBarcodeCard.jsx';
 import ItemPhotosField from '../../../components/ItemPhotosField.jsx';
+import ImageLightbox from '../../../components/ImageLightbox.jsx';
 import ChangeFulfillmentModal from '../../../components/ChangeFulfillmentModal.jsx';
 import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import CleanoxItemsPanel from './CleanoxItemsPanel.jsx';
@@ -1791,7 +1792,17 @@ export default function DetailTransaction() {
         </div>
       )}
 
-      {proofView?.url && (
+      {/* Gambar langsung bisa di-zoom; PDF tetap di iframe */}
+      {proofView?.url && !/\.pdf($|\?)/i.test(proofView.url) && (
+        <ImageLightbox
+          src={proofView.url}
+          alt="Bukti pembayaran"
+          title={proofView.title || 'Bukti pembayaran'}
+          onClose={() => setProofView(null)}
+        />
+      )}
+
+      {proofView?.url && /\.pdf($|\?)/i.test(proofView.url) && (
         <div className="fixed inset-0 z-[300] bg-black/75 flex items-center justify-center p-4" onClick={() => setProofView(null)}>
           <div className="relative max-w-[min(94vw,720px)] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <div className="w-full flex items-center justify-between gap-3 text-white">
@@ -1800,11 +1811,7 @@ export default function DetailTransaction() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {/\.pdf($|\?)/i.test(proofView.url) ? (
-              <iframe title="Bukti pembayaran" src={proofView.url} className="w-[min(94vw,720px)] h-[78vh] bg-white rounded-2xl" />
-            ) : (
-              <img src={proofView.url} alt="Bukti pembayaran" className="max-h-[80vh] w-auto max-w-full rounded-2xl block bg-white" />
-            )}
+            <iframe title="Bukti pembayaran" src={proofView.url} className="w-[min(94vw,720px)] h-[78vh] bg-white rounded-2xl" />
           </div>
         </div>
       )}
