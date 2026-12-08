@@ -77,6 +77,22 @@ function DropPointBadge({ name }) {
   );
 }
 
+/**
+ * Penanda nota dari outlet lain (hasil cari/scan lintas outlet). Nota tetap boleh di-QC;
+ * tahap berikutnya tetap di alur outlet semula. Nota drop point sudah membawa namanya → "Outlet lain".
+ */
+function OtherOutletBadge({ txn }) {
+  if (Number(txn?.is_other_outlet) !== 1) return null;
+  return (
+    <span
+      className="shrink-0 bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-extrabold px-1.5 py-0.5 rounded-md truncate max-w-[10rem]"
+      title={`Nota outlet ${txn.outlet_name || 'lain'}`}
+    >
+      {txn.drop_point_name ? 'Outlet lain' : (txn.outlet_name || 'Outlet lain')}
+    </span>
+  );
+}
+
 const STAGE_LABEL = {
   frontliner: 'Frontliner',
   washing: 'Tim Cuci',
@@ -797,7 +813,7 @@ export default function QCFrontDeliv() {
       } else {
         setRows([]);
         keepErrorRef.current = true;
-        setError(`Nota ${key} tidak ada di antrean QC outlet ini.`);
+        setError(`Nota ${key} tidak ada di antrean QC (sudah dicari di semua outlet).`);
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Gagal mencari nota dari scan');
@@ -1121,7 +1137,7 @@ export default function QCFrontDeliv() {
                   ? 'Belum ada nota antar-jemput. Klik "Semua" untuk melihat seluruh nota.'
                   : 'Nota baru akan muncul di sini setelah checkout.')
                 : search
-                  ? `Nota "${search}" tidak ditemukan di outlet ini (atau sudah selesai / dibatalkan).`
+                  ? `Nota "${search}" tidak ditemukan di semua outlet (atau sudah selesai / dibatalkan).`
                   : 'Belum ada item siap diantar. Item masuk ke sini setelah lolos packing.'}
             </p>
             {tab === 'delivery' && !search && (
@@ -1150,6 +1166,7 @@ export default function QCFrontDeliv() {
                         <p className="font-black text-sm text-[#5f1340] truncate">{txn.order_no}</p>
                         {txn.source === 'SMARTLINK' && <SmartlinkBadge />}
                         {txn.drop_point_name && <DropPointBadge name={txn.drop_point_name} />}
+                        <OtherOutletBadge txn={txn} />
                         {tab === 'delivery' && Number(txn.convert_to_delivery) === 1 && (
                           <span title="Nota semula Ambil di Outlet. QC Delivery akan mengubahnya jadi Delivery." className="shrink-0 text-[9px] font-black px-1.5 py-0.5 rounded-full border bg-sky-50 text-sky-700 border-sky-200 whitespace-nowrap">
                             Ambil di Outlet → Diantar

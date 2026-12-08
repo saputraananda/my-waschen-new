@@ -1,4 +1,4 @@
-import { notaSearchPatterns } from '../utils/notaSearch.js';
+import { notaSearchPatterns, notaSearchWhere } from '../utils/notaSearch.js';
 import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import { getSessionSecret } from '../utils/sessionSecret.js';
@@ -269,10 +269,15 @@ export const getQcList = async (req, res) => {
     // Item yang didistribusikan (production_outlet_id terisi) ke outlet ini tapi belum QC awal juga
     // muncul di tab Frontliner (barang bisa tiba di cabang lebih dulu). Outlet nota (drop point)
     // tetap melihatnya lewat t.outlet_id; item tidak didistribusikan dikerjakan di outlet nota.
+    // Cari/scan menjangkau nota SEMUA outlet (sama dengan Waschen Mobile): boleh di-QC, alur item
+    // tetap; nota outlet lain ditandai is_other_outlet (badge). Daftar tanpa cari tetap per outlet.
+    const allOutlets = Boolean(search);
     const includeAssignedDropPoint = tab === 'frontliner';
-    const outletScopeSql = includeAssignedDropPoint
-      ? `(t.outlet_id = ? OR d.production_outlet_id = ?)`
-      : `t.outlet_id = ?`;
+    const outletScopeSql = allOutlets
+      ? '1 = 1'
+      : includeAssignedDropPoint
+        ? `(t.outlet_id = ? OR d.production_outlet_id = ?)`
+        : `t.outlet_id = ?`;
     // Cari di tab Delivery (sama seperti Waschen Mobile):
     // - item yang belum sampai Siap Diantar ikut tampil → QC Delivery melewati tahap sebelumnya ("Dilewati");
     // - nota Ambil di Outlet ikut tampil (mis. Smartlink yang mendadak minta diantar) → QC Delivery
@@ -284,7 +289,8 @@ export const getQcList = async (req, res) => {
           AND (d.fulfillment_type = 'Delivery_Kurir' OR d.item_work_status <> 'Sedang Diantar'))`
       : `d.item_work_status IN (${statuses.map(() => '?').join(',')})`;
     const statusParams = searchPickupToDelivery ? SEARCH_DELIVERY_STATUSES : statuses;
-    const params = includeAssignedDropPoint ? [outletId, outletId, ...statusParams] : [outletId, ...statusParams];
+    const scopeParams = allOutlets ? [] : includeAssignedDropPoint ? [outletId, outletId] : [outletId];
+    const params = [...scopeParams, ...statusParams];
     let extra = '';
     if (searchPickupToDelivery) {
       // fulfillment sudah diatur di statusSql
@@ -294,10 +300,10 @@ export const getQcList = async (req, res) => {
       extra += ` AND d.fulfillment_type <> 'Delivery_Kurir'`;
     }
     if (search) {
-      // Angka saja = nomor nota dicocokkan dari digit terakhir (lihat utils/notaSearch.js)
-      extra += ` AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)`;
-      const sp = notaSearchPatterns(search);
-      params.push(sp.nota, sp.text, sp.phone);
+      // Hanya nomor nota (angka saja = digit terakhir sama persis) & nama customer
+      const where = notaSearchWhere(notaSearchPatterns(search));
+      extra += ` AND ${where.sql}`;
+      params.push(...where.params);
     }
 
     const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
@@ -322,25 +328,31 @@ export const getQcList = async (req, res) => {
     const [txns] = await myWaschenPool.query(
       `SELECT DISTINCT t.id, t.order_no, t.order_date, t.payment_status, t.outlet_id, t.source,
               (SELECT o.name FROM mst_outlet o WHERE o.id = t.outlet_id AND o.is_drop_point = 1) AS drop_point_name,
+              (SELECT o.name FROM mst_outlet o WHERE o.id = t.outlet_id) AS outlet_name,
               c.name AS customer_name, c.phone AS customer_phone,
               c.address AS customer_street, c.block AS customer_block, c.house_number AS customer_house_number
        ${fromWhere}
-       ORDER BY t.order_date DESC, t.id DESC
+       ORDER BY ${allOutlets ? '(t.outlet_id = ?) DESC, ' : ''}t.order_date DESC, t.id DESC
        LIMIT ? OFFSET ?`,
-      [...params, limit, (safePage - 1) * limit]
+      [...params, ...(allOutlets ? [outletId] : []), limit, (safePage - 1) * limit]
     );
 
     let items = [];
+    let detailRows = [];
     if (txns.length) {
-      const [detailRows] = await myWaschenPool.query(ITEM_SQL, [txns.map((t) => t.id)]);
-      // Outlet nota melihat semua item notanya; cabang produksi hanya item yang didistribusikan ke cabangnya
-      items = detailRows.filter(
+      [detailRows] = await myWaschenPool.query(ITEM_SQL, [txns.map((t) => t.id)]);
+      // Outlet nota melihat semua item notanya; cabang produksi hanya item yang didistribusikan ke
+      // cabangnya. Hasil cari lintas outlet menampilkan semua item (nota outlet lain boleh di-QC).
+      items = allOutlets ? detailRows : detailRows.filter(
         (d) =>
           d.production_outlet_id == null ||
           Number(d.txn_outlet_id) === outletId ||
           Number(d.production_outlet_id) === outletId
       );
     }
+    // Nota outlet lain = bukan outlet nota & tidak ada item yang didistribusikan ke outlet ini
+    const isOtherOutlet = (t) => Number(t.outlet_id) !== Number(outletId)
+      && !detailRows.some((d) => d.transaction_id === t.id && Number(d.production_outlet_id) === Number(outletId));
 
     let holds = [];
     if (tab === 'frontliner') {
@@ -401,6 +413,7 @@ export const getQcList = async (req, res) => {
       return {
         ...t,
         convert_to_delivery: own.some((d) => d.convert_to_delivery) ? 1 : 0,
+        is_other_outlet: isOtherOutlet(t) ? 1 : 0,
         items: own
       };
     });
