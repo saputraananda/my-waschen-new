@@ -37,6 +37,14 @@ import {
 
 /* ───────────────────────── ukuran kertas 80mm ───────────────────────── */
 
+/** Rincian split payment (>1 metode) dari receipt.payments; null bila satu metode. */
+const splitPaysOf = (receipt) => {
+  const list = Array.isArray(receipt?.payments) ? receipt.payments.filter((p) => Number(p?.amount) > 0) : [];
+  return list.length > 1 ? list : null;
+};
+const hasCashPart = (receipt) => /^tunai$/i.test(String(receipt?.paymentMethod || '').trim())
+  || (splitPaysOf(receipt) || []).some((p) => /^tunai$/i.test(String(p.method || '').trim()));
+
 /** Lebar karakter efektif 80mm (Font A 12x24) */
 export const NOTA80_WIDTH = 48;
 export const NOTA80_DASH = '-'.repeat(NOTA80_WIDTH);
@@ -288,7 +296,9 @@ export function buildCustomerNotaModel80(receipt, settings) {
 
   if (on(settings, 'show_payment')) {
     rows.push(T('Pembayaran:'));
-    if (paid > 0) rows.push(T(padNota80(`- ${receipt.paymentMethod || 'Tunai'}`, rupiah(paid))));
+    const splitPays = splitPaysOf(receipt);
+    if (splitPays) splitPays.forEach((p) => rows.push(T(padNota80(`- ${p.method || '-'}`, rupiah(Number(p.amount) || 0)))));
+    else if (paid > 0) rows.push(T(padNota80(`- ${receipt.paymentMethod || 'Tunai'}`, rupiah(paid))));
     else rows.push(T('- Belum ada pembayaran'));
     rows.push(DASH);
     rows.push(T(padNota80('Status :', getPaymentStatusShort(receipt))));
@@ -319,7 +329,7 @@ export function buildCustomerNotaModel80(receipt, settings) {
   }
   if (on(settings, 'show_footer_thanks')) rows.push(T('Terima kasih', { align: 'center' }));
 
-  if (/^tunai$/i.test(String(receipt.paymentMethod || '').trim())) {
+  if (hasCashPart(receipt)) {
     rows.push({ type: 'blank' });
     rows.push(T('Tanda Terima Konsumen', { align: 'center', bold: true }));
     rows.push({ type: 'blank' });
@@ -374,7 +384,13 @@ export function buildMergeNotaModel80(batchData, options = {}) {
 
   rows.push(DASH);
   rows.push(T(padNota80('TOTAL', rupiah(totalAmount)), { bold: true }));
-  rows.push(T(padNota80(paymentMethod, rupiah(paidAmount))));
+  // Split payment: satu baris per metode
+  const splitPays = Array.isArray(batchData.payments) ? batchData.payments.filter((x) => Number(x?.amount) > 0) : [];
+  if (splitPays.length > 1) {
+    splitPays.forEach((x) => rows.push(T(padNota80(x.method || '-', rupiah(Number(x.amount) || 0)))));
+  } else {
+    rows.push(T(padNota80(paymentMethod, rupiah(paidAmount))));
+  }
   if (paidAmount > totalAmount) {
     if (changeAmount > 0) rows.push(T(padNota80('Kembalian', rupiah(changeAmount))));
     if (depositAdded > 0) rows.push(T(padNota80('Ke Deposit', rupiah(depositAdded))));

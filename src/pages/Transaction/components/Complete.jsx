@@ -79,7 +79,9 @@ export default function Complete() {
   const cashierDisplay = formatEmployeeName(receipt.cashierFullName || receipt.cashierName, 'Frontliner');
   const isUnpaid = ps === 'Outstanding';
   const isDP = ps === 'DP';
-  const isCash = /^tunai$/i.test(String(receipt.paymentMethod || '').trim()) && !isUnpaid;
+  // Tunai (atau split yang ada bagian Tunai) → unggah foto nota bertanda tangan
+  const isCash = !isUnpaid && (/^tunai$/i.test(String(receipt.paymentMethod || '').trim())
+    || (Array.isArray(receipt.payments) && receipt.payments.some((p) => /^tunai$/i.test(String(p?.method || '').trim()))));
 
   const sendProof = async (file) => {
     if (!file || proofBusy) return;

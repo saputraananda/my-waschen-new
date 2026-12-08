@@ -1,4 +1,4 @@
-import { isWalletMethod } from '../utils/wallet.js';
+import { isWalletMethod, walletFromMethod, getWalletBalances } from '../utils/wallet.js';
 import { attachComplimentFlag } from '../utils/revenue.js';
 import { notaSearchPatterns } from '../utils/notaSearch.js';
 import { myWaschenPool } from '../db/pool.js';
@@ -242,7 +242,8 @@ export const createTransaction = async (req, res) => {
       items,
       lines: itemExtras.lines,
       expressMultiplier,
-      paymentMethod,
+      // Split: promo khusus bayar Saldo Member tidak berlaku (tidak dibayar penuh dengan saldo)
+      paymentMethod: Array.isArray(req.body.payments) && req.body.payments.length > 1 ? null : paymentMethod,
       paymentStatus,
       remaining: Math.max(0, baseTotal - manualDiscount)
     });
@@ -295,7 +296,41 @@ export const createTransaction = async (req, res) => {
     let resolvedStatus = paymentStatus;
     let depositResult = null;
 
-    if (isOutstanding) {
+    // Split payment Order Baru: [{ method, amount, proofUrl }], jumlah = nominal Lunas / DP
+    const splitPays = !isOutstanding && Array.isArray(req.body.payments) && req.body.payments.length > 1
+      ? req.body.payments.map((c) => ({
+        method: String(c?.method || 'Tunai').trim() || 'Tunai',
+        amount: Math.round((parseFloat(c?.amount) || 0) * 100) / 100,
+        proofUrl: isWalletMethod(c?.method) ? null : (c?.proofUrl || null)
+      }))
+      : null;
+
+    if (splitPays) {
+      const payNow = isLunas ? grandTotalNum : (parseFloat(paidAmount) || 0);
+      const sum = splitPays.reduce((t, c) => t + c.amount, 0);
+      if (splitPays.length > 5 || splitPays.some((c) => !(c.amount > 0)) || Math.abs(sum - payNow) > 0.5
+        || (isDP && (payNow <= 0 || payNow >= grandTotalNum))) {
+        await connection.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Jumlah pembayaran split harus sama dengan nominal ${isDP ? 'DP' : 'tagihan'} Rp ${payNow.toLocaleString('id-ID')} (maks. 5 metode)`
+        });
+      }
+      for (const ch of splitPays) {
+        if (!isWalletMethod(ch.method)) continue;
+        const dep = await applyDepositOnPayment(connection, {
+          customerId: resolvedCustomerId,
+          orderNo,
+          grandTotal: ch.amount,
+          paymentMethod: ch.method,
+          outletId: outletId || 2,
+          cashierEmployeeId: resolvedCashierId
+        });
+        depositResult = { depositDelta: (depositResult?.depositDelta || 0) + (dep?.depositDelta || 0) };
+      }
+      resolvedPaidAmount = payNow;
+      resolvedStatus = isLunas ? 'Lunas' : 'DP';
+    } else if (isOutstanding) {
       resolvedStatus = 'Outstanding';
       resolvedPaidAmount = 0;
     } else if (isLunas) {
@@ -368,10 +403,10 @@ export const createTransaction = async (req, res) => {
           memberDiscount,
           grandTotalNum,
           resolvedStatus,
-          isOutstanding ? '-' : (paymentMethod || 'Tunai'),
+          isOutstanding ? '-' : (splitPays ? splitPays[splitPays.length - 1].method : (paymentMethod || 'Tunai')),
           resolvedPaidAmount,
           resolvedChangeAmount,
-          paymentProofUrl || null,
+          splitPays ? ([...splitPays].reverse().find((c) => c.proofUrl)?.proofUrl || null) : (paymentProofUrl || null),
           isOutstanding ? null : new Date(),
           isDelivery ? 1 : 0,
           deliveryAddress || null,
@@ -407,10 +442,10 @@ export const createTransaction = async (req, res) => {
           memberDiscount,
           grandTotalNum,
           resolvedStatus,
-          isOutstanding ? '-' : (paymentMethod || 'Tunai'),
+          isOutstanding ? '-' : (splitPays ? splitPays[splitPays.length - 1].method : (paymentMethod || 'Tunai')),
           resolvedPaidAmount,
           resolvedChangeAmount,
-          paymentProofUrl || null,
+          splitPays ? ([...splitPays].reverse().find((c) => c.proofUrl)?.proofUrl || null) : (paymentProofUrl || null),
           isOutstanding ? null : new Date(),
           isDelivery ? 1 : 0,
           deliveryAddress || null,
@@ -612,7 +647,22 @@ export const createTransaction = async (req, res) => {
       [transactionId, resolvedCashierId]
     );
 
-    if (!isOutstanding) {
+    if (splitPays) {
+      let paidSoFar = 0;
+      for (const [ci, ch] of splitPays.entries()) {
+        paidSoFar += ch.amount;
+        const isLast = ci === splitPays.length - 1;
+        await insertPaymentLog(connection, {
+          transactionId,
+          logType: isLast && resolvedStatus === 'Lunas' ? 'Lunas' : 'DP',
+          amount: ch.amount,
+          paymentMethod: ch.method,
+          paymentProofUrl: ch.proofUrl,
+          notes: `${resolvedStatus === 'DP' ? 'DP' : 'Pembayaran'} nota ${orderNo} · split ${ci + 1}/${splitPays.length}${isLast ? '' : ` (sisa Rp ${Math.max(0, grandTotalNum - paidSoFar).toLocaleString('id-ID')})`}`,
+          cashierEmployeeId: resolvedCashierId
+        });
+      }
+    } else if (!isOutstanding) {
       await insertPaymentLog(connection, {
         transactionId,
         logType: resolvedStatus === 'Lunas' ? 'Lunas' : 'DP',
@@ -698,6 +748,7 @@ export const createTransaction = async (req, res) => {
         access_code: resultData.access_code || accessCode,
         tracking_url: buildCustomerTrackingUrl(orderNo),
         deposit_delta: depositResult?.depositDelta || 0,
+        payments: splitPays ? splitPays.map((c) => ({ method: c.method, amount: c.amount })) : null,
         inventory_usages: inventoryUsages,
         balance_after: depositResult?.balanceAfter ?? null
       }
@@ -2243,20 +2294,70 @@ export const settlePaymentBatch = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Semua nota yang dipilih sudah lunas.' });
     }
 
+    const totalAmount = lockedOrders.reduce((sum, o) => sum + o.remaining, 0);
+    const paidAmount = totalAmount;
+    const depositAdded = 0;
+    const changeAmount = 0;
+
+    // Split payment: lebih dari 1 metode (mis. Potong Saldo Deposit + QRIS). Tanpa `payments` = 1 metode (lama).
+    const rawPayments = Array.isArray(req.body.payments) && req.body.payments.length
+      ? req.body.payments
+      : [{ method: paymentMethod, amount: totalAmount, proofUrl: paymentProofUrl }];
+    const payments = rawPayments.map((p) => ({
+      method: String(p?.method || 'Tunai').trim() || 'Tunai',
+      amount: Math.round((parseFloat(p?.amount) || 0) * 100) / 100,
+      wallet: walletFromMethod(p?.method),
+      proofUrl: null
+    }));
+    for (const [i, p] of payments.entries()) {
+      p.proofUrl = p.wallet ? null : (rawPayments[i]?.proofUrl || null);
+    }
+    if (payments.length > 5 || payments.some((p) => !(p.amount > 0))) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, message: 'Nominal tiap metode pembayaran harus lebih dari 0 (maks. 5 metode).' });
+    }
+    const paymentsSum = payments.reduce((s, p) => s + p.amount, 0);
+    if (Math.abs(paymentsSum - totalAmount) > 0.5) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Jumlah pembayaran Rp ${paymentsSum.toLocaleString('id-ID')} harus sama dengan total tagihan Rp ${totalAmount.toLocaleString('id-ID')}`
+      });
+    }
+    if (payments.length === 1) payments[0].amount = totalAmount;
+
+    // Saldo pembayar per kategori harus cukup (Potong Saldo tanpa bukti bayar)
+    const walletNeed = new Map();
+    for (const p of payments) if (p.wallet) walletNeed.set(p.wallet, (walletNeed.get(p.wallet) || 0) + p.amount);
+    if (walletNeed.size) {
+      const balances = (await getWalletBalances(connection, [resolvedCustomerId])).get(resolvedCustomerId) || {};
+      for (const [w, need] of walletNeed) {
+        const bal = Number(balances[w]) || 0;
+        if (bal < need) {
+          await connection.rollback();
+          return res.status(400).json({
+            success: false,
+            message: `Saldo ${w} ${customerRow.name} tidak cukup (Rp ${bal.toLocaleString('id-ID')}) untuk Rp ${need.toLocaleString('id-ID')}`
+          });
+        }
+      }
+    }
+
+    const isSplit = payments.length > 1;
+    const batchMethod = isSplit
+      ? payments.map((p) => p.method).join(' + ').slice(0, 100)
+      : payments[0].method;
+    const batchProofUrl = payments.find((p) => p.proofUrl)?.proofUrl || null;
+
     const paid = await resolvePaidAt(connection, {
       paidDate,
       transactionIds: lockedOrders.map(({ order }) => order.id),
-      paymentMethod
+      paymentMethod: batchMethod
     });
     if (paid.error) {
       await connection.rollback();
       return res.status(400).json({ success: false, message: paid.error });
     }
-
-    const totalAmount = lockedOrders.reduce((sum, o) => sum + o.remaining, 0);
-    const paidAmount = totalAmount;
-    const depositAdded = 0;
-    const changeAmount = 0;
 
     const [batchResult] = await connection.query(
       `INSERT INTO tr_payment_batch 
@@ -2269,15 +2370,19 @@ export const settlePaymentBatch = async (req, res) => {
         cashierEmployeeId || 0,
         shiftId || null,
         totalAmount,
-        paymentMethod || 'Tunai',
-        paymentProofUrl || null,
-        notes || `Pelunasan gabungan ${lockedOrders.length} nota${isJoinan ? ` · dibayar oleh ${customerRow.name}` : ''}`
+        batchMethod,
+        batchProofUrl,
+        notes || `Pelunasan gabungan ${lockedOrders.length} nota${isSplit ? ' · split ' + payments.length + ' metode' : ''}${isJoinan ? ` · dibayar oleh ${customerRow.name}` : ''}`
       ]
     );
     const batchId = batchResult.insertId;
 
     const settledTransactions = [];
     const orphanedProofUrls = [];
+
+    // Alokasi berurutan: metode ke-1 mengisi nota ke-1 dst. Satu nota bisa dapat >1 log (mis. DP saldo + Lunas QRIS).
+    const queue = payments.map((p) => ({ ...p, left: p.amount }));
+    let qi = 0;
 
     for (const { order, remaining } of lockedOrders) {
       const grandTotal = parseFloat(order.grand_total) || 0;
@@ -2287,8 +2392,24 @@ export const settlePaymentBatch = async (req, res) => {
       const newPaidAmount = grandTotal;
       const newStatus = 'Lunas';
 
-      if (paymentProofUrl && order.payment_proof_url && paymentProofUrl !== order.payment_proof_url) {
-        orphanedProofUrls.push(order.payment_proof_url);
+      // Pecah sisa tagihan nota ke metode-metode pembayaran
+      const chunks = [];
+      let need = remaining;
+      while (need > 0.005 && qi < queue.length) {
+        const p = queue[qi];
+        const take = Math.min(need, p.left);
+        if (take > 0.005) chunks.push({ ...p, amount: Math.round(take * 100) / 100 });
+        p.left -= take;
+        need -= take;
+        if (p.left <= 0.005) qi += 1;
+      }
+      if (need > 0.5) throw new Error('Alokasi pembayaran tidak cukup untuk semua nota');
+
+      const lastChunk = chunks[chunks.length - 1];
+      const noteProof = [...chunks].reverse().find((c) => c.proofUrl)?.proofUrl || null;
+
+      if (noteProof && order.payment_proof_url && noteProof !== order.payment_proof_url) {
+        orphanedProofUrls.push({ oldUrl: order.payment_proof_url, newUrl: noteProof });
       }
 
       await connection.query(
@@ -2302,25 +2423,43 @@ export const settlePaymentBatch = async (req, res) => {
              settled_at = ${paid.sql},
              updated_at = NOW()
          WHERE id = ?`,
-        [newPaidAmount, newStatus, paymentMethod, paymentProofUrl, ...paid.params, cashierEmployeeId || null, ...paid.params, order.id]
+        [newPaidAmount, newStatus, lastChunk.method, noteProof, ...paid.params, cashierEmployeeId || null, ...paid.params, order.id]
       );
 
-      await connection.query(
-        `INSERT INTO tr_payment_log 
-         (transaction_id, payment_batch_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))`,
-        [
-          order.id,
-          batchId,
-          newStatus,
-          amountToPay,
-          paymentMethod,
-          paymentProofUrl,
-          `Pelunasan gabungan #${batchNo}${paidByOther ? ` · dibayar oleh ${customerRow.name}` : ''}${backdateNote(paid)}`,
-          cashierEmployeeId,
-          paymentLogCreatedAt(paid)
-        ]
-      );
+      let paidSoFar = parseFloat(order.paid_amount) || 0;
+      for (const [ci, ch] of chunks.entries()) {
+        if (ch.wallet) {
+          await applyDepositOnPayment(connection, {
+            customerId: resolvedCustomerId,
+            orderNo: order.order_no,
+            grandTotal: ch.amount,
+            paymentMethod: ch.method,
+            outletId,
+            cashierEmployeeId
+          });
+        }
+        paidSoFar += ch.amount;
+        const isLast = ci === chunks.length - 1;
+        const splitNote = chunks.length > 1
+          ? ` · split ${ci + 1}/${chunks.length}${isLast ? '' : ` (sisa Rp ${Math.max(0, grandTotal - paidSoFar).toLocaleString('id-ID')})`}`
+          : '';
+        await connection.query(
+          `INSERT INTO tr_payment_log 
+           (transaction_id, payment_batch_id, log_type, amount, payment_method, payment_proof_url, notes, cashier_employee_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))`,
+          [
+            order.id,
+            batchId,
+            isLast ? newStatus : 'DP',
+            ch.amount,
+            ch.method,
+            ch.proofUrl,
+            `Pelunasan gabungan #${batchNo}${splitNote}${paidByOther ? ` · dibayar oleh ${customerRow.name}` : ''}${backdateNote(paid)}`,
+            cashierEmployeeId,
+            paymentLogCreatedAt(paid)
+          ]
+        );
+      }
 
       await connection.query(
         `INSERT INTO tr_payment_batch_item (batch_id, transaction_id, allocated_amount) VALUES (?, ?, ?)`,
@@ -2336,15 +2475,16 @@ export const settlePaymentBatch = async (req, res) => {
         paymentStatus: newStatus,
         customerId: Number(order.customer_id) || null,
         customerName: owner.customerName || null,
-        paidByOther
+        paidByOther,
+        payments: chunks.map((c) => ({ method: c.method, amount: c.amount }))
       });
     }
 
     await connection.commit();
 
     // Bukti lama yang masih dipakai log pembayaran sebelumnya (mis. bukti DP) tidak dihapus
-    for (const oldUrl of orphanedProofUrls) {
-      await replaceProofFile(myWaschenPool, oldUrl, paymentProofUrl);
+    for (const { oldUrl, newUrl } of orphanedProofUrls) {
+      await replaceProofFile(myWaschenPool, oldUrl, newUrl);
     }
 
     emitDashboardRefresh('transaction:updated', {
@@ -2368,8 +2508,9 @@ export const settlePaymentBatch = async (req, res) => {
         paidAmount,
         changeAmount,
         depositAdded,
-        paymentMethod,
-        paymentProofUrl,
+        paymentMethod: batchMethod,
+        paymentProofUrl: batchProofUrl,
+        payments: payments.map((p) => ({ method: p.method, amount: p.amount })),
         settledTransactions
       }
     });
@@ -2425,6 +2566,16 @@ export const getPaymentBatchByNo = async (req, res) => {
       [batch.id]
     );
 
+    // Rincian per metode (split payment) dari log pembayaran batch
+    const [payRows] = await myWaschenPool.query(
+      `SELECT payment_method AS method, SUM(amount) AS amount, MIN(id) AS first_id
+       FROM tr_payment_log
+       WHERE payment_batch_id = ? AND log_type IN ('DP', 'Lunas', 'Pelunasan') AND amount > 0
+       GROUP BY payment_method ORDER BY first_id`,
+      [batch.id]
+    );
+    const batchPayments = payRows.map((r) => ({ method: r.method, amount: parseFloat(r.amount) || 0 }));
+
     const formattedItems = items.map((it) => ({
       ...it,
       orderNo: it.order_no,
@@ -2445,6 +2596,7 @@ export const getPaymentBatchByNo = async (req, res) => {
         paidAmount: parseFloat(batch.total_amount) || 0,
         paymentMethod: batch.payment_method,
         paymentProofUrl: batch.payment_proof_url,
+        payments: batchPayments,
         settledTransactions: formattedItems,
         items: formattedItems
       }

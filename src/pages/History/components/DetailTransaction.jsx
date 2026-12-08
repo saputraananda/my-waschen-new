@@ -16,6 +16,7 @@ import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMe
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
+import SplitPaymentLines, { computeSplitPayments, validateSplitPayments, buildSplitPayload } from '../../../components/SplitPaymentLines.jsx';
 import TransactionBarcodeCard from '../../../components/TransactionBarcodeCard.jsx';
 import ItemPhotosField from '../../../components/ItemPhotosField.jsx';
 import ImageLightbox from '../../../components/ImageLightbox.jsx';
@@ -115,6 +116,11 @@ export default function DetailTransaction() {
   // Lunas (dikunci = sisa) atau Bayar Sebagian (DP susulan)
   const [payMode, setPayMode] = useState(PAY_MODE_FULL);
   const [payAmountText, setPayAmountText] = useState('');
+  // Split payment (lebih dari 1 metode): metode 1 = pilihan utama, baris tambahan di splitLines
+  const [splitLines, setSplitLines] = useState([]);
+  const [splitMainAmount, setSplitMainAmount] = useState(0);
+  const splitMain = () => ({ mainCategory, edcCardType, isCrossTransfer, crossBankOutletId, proofFile });
+  const splitTotalNow = () => resolvePayAmount(payMode, payAmountText, lockedPayAmount()).amount;
   const [proofFile, setProofFile] = useState(null);
   const [proofBusy, setProofBusy] = useState(false);
   // Pratinjau bukti (foto/PDF) dalam modal, bukan tab baru: { url, title }
@@ -434,6 +440,8 @@ export default function DetailTransaction() {
     setPaidDate('');
     setPayMode(PAY_MODE_FULL);
     setPayAmountText('');
+    setSplitLines([]);
+    setSplitMainAmount(0);
     setProofFile(null);
     setIsLoadingPayment(true);
     try {
@@ -486,6 +494,19 @@ export default function DetailTransaction() {
     }
     if (lockedPayAmount() <= 0) {
       showToast('Sudah Lunas', 'Tidak ada sisa tagihan.', 'error');
+      return;
+    }
+    if (splitLines.length) {
+      const splitCheck = resolvePayAmount(payMode, payAmountText, lockedPayAmount());
+      const splitErr = splitCheck.error || validateSplitPayments(
+        computeSplitPayments({ total: splitCheck.amount, main: splitMain(), mainAmount: splitMainAmount, lines: splitLines }),
+        { total: splitCheck.amount, customer: order }
+      );
+      if (splitErr) {
+        showToast('Split Belum Sesuai', splitErr, 'error');
+        return;
+      }
+      setShowPayPinModal(true);
       return;
     }
     if (mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory) && !proofFile && !paymentProofOptional()) {
@@ -565,7 +586,21 @@ export default function DetailTransaction() {
         activeOutletName
       });
 
+      // Split: unggah bukti tiap metode lalu kirim rincian per metode
+      const splitPays = splitLines.length
+        ? await buildSplitPayload(
+          computeSplitPayments({ total: payPlan.amount, main: { ...splitMain(), proofFile: null }, mainAmount: splitMainAmount, lines: splitLines }),
+          {
+            activeOutletId: activeOutletId,
+            activeOutletName: activeOutletName,
+            outlets,
+            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null
+          }
+        )
+        : undefined;
+
       const res = await axios.patch(`/api/history/transactions/${order.dbId}/payment`, {
+        payments: splitPays,
         additionalAmount: payPlan.amount,
         partial: payPlan.partial,
         paymentMethod: resolvedPaymentMethod,
@@ -576,7 +611,7 @@ export default function DetailTransaction() {
       });
 
       const updated = res.data?.data;
-      if (mainCategory === 'Tunai') {
+      if (mainCategory === 'Tunai' || splitLines.some((l) => l.mainCategory === 'Tunai')) {
         setCashProof({ txnId: order.dbId, orderNo: order.id });
         setProofFile(null);
         // Ringkasan modal (Sudah Bayar / Sisa / riwayat) ikut diperbarui
@@ -1619,7 +1654,7 @@ export default function DetailTransaction() {
                         outlets={outlets}
                         paymentMethods={paymentMethods}
                         selectedCustomer={order}
-                        grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || remaining || order.grandTotal}
+                        grandTotal={splitLines.length ? splitMainAmount : payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || remaining || order.grandTotal}
                       />
                       <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={order.rawDate} />
                       <PaymentAmountField
@@ -1628,6 +1663,23 @@ export default function DetailTransaction() {
                         onModeChange={(m) => { setPayMode(m); setPayAmountText(''); }}
                         amount={payAmountText}
                         onAmountChange={setPayAmountText}
+                      />
+                      <SplitPaymentLines
+                        total={splitTotalNow()}
+                        main={splitMain()}
+                        mainAmount={splitMainAmount}
+                        setMainAmount={setSplitMainAmount}
+                        lines={splitLines}
+                        setLines={setSplitLines}
+                        selectedCustomer={order}
+                        activeOutletId={activeOutletId}
+                        activeOutletName={activeOutletName}
+                        outlets={outlets}
+                        paymentMethods={paymentMethods}
+                        proofLabelPrefix={order.id}
+                        mainProof={mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory)
+                          ? <PaymentProofFields orderNo={`${order.id} (Metode 1)`} file={proofFile} onFile={setProofFile} />
+                          : null}
                       />
                       <div>
                         <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Catatan</label>
@@ -1641,7 +1693,7 @@ export default function DetailTransaction() {
                       </div>
                       </>}
 
-                      {cashProof ? (
+                      {!cashProof && splitLines.length > 0 ? null : cashProof ? (
                         <div className="space-y-2">
                           <p className="text-[11px] font-bold text-slate-600 leading-relaxed">
                             Pembayaran tunai tersimpan. Unggah foto nota yang sudah ditandatangani konsumen.

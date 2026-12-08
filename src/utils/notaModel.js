@@ -20,6 +20,14 @@ import {
   getMemberNotaRows
 } from './notaLayout.js';
 
+/** Rincian split payment (>1 metode) dari receipt.payments; null bila satu metode. */
+const splitPaysOf = (receipt) => {
+  const list = Array.isArray(receipt?.payments) ? receipt.payments.filter((p) => Number(p?.amount) > 0) : [];
+  return list.length > 1 ? list : null;
+};
+const hasCashPart = (receipt) => /^tunai$/i.test(String(receipt?.paymentMethod || '').trim())
+  || (splitPaysOf(receipt) || []).some((p) => /^tunai$/i.test(String(p.method || '').trim()));
+
 /** Lebar karakter efektif 58mm */
 export const NOTA_WIDTH = 32;
 // Selebar baris teks (32 kolom) supaya angka rata kanan sejajar ujung garis
@@ -307,7 +315,10 @@ export function buildCustomerNotaModel(receipt, settings) {
 
   if (on(settings, 'show_payment')) {
     rows.push(T('Pembayaran:'));
-    if (paid > 0) {
+    const splitPays = splitPaysOf(receipt);
+    if (splitPays) {
+      splitPays.forEach((p) => rows.push(T(padNotaRow(`- ${p.method || '-'}`, rupiah(Number(p.amount) || 0)))));
+    } else if (paid > 0) {
       rows.push(T(padNotaRow(`- ${receipt.paymentMethod || 'Tunai'}`, rupiah(paid))));
     } else {
       rows.push(T('- Belum ada pembayaran'));
@@ -348,7 +359,7 @@ export function buildCustomerNotaModel(receipt, settings) {
     rows.push(T('Terima kasih', { align: 'center' }));
   }
 
-  if (/^tunai$/i.test(String(receipt.paymentMethod || '').trim())) {
+  if (hasCashPart(receipt)) {
     rows.push({ type: 'blank' });
     rows.push(T('Tanda Terima Konsumen', { align: 'center', bold: true }));
     rows.push({ type: 'blank' });

@@ -85,7 +85,13 @@ export function buildMergeNotaModel(batchData, options = {}) {
 
   rows.push({ type: 'dash' });
   rows.push(T(padNotaRow('TOTAL', rupiah(totalAmount)), { bold: true }));
-  rows.push(T(padNotaRow(paymentMethod, rupiah(paidAmount))));
+  // Split payment: satu baris per metode
+  const splitPays = Array.isArray(batchData.payments) ? batchData.payments.filter((x) => Number(x?.amount) > 0) : [];
+  if (splitPays.length > 1) {
+    splitPays.forEach((x) => rows.push(T(padNotaRow(x.method || '-', rupiah(Number(x.amount) || 0)))));
+  } else {
+    rows.push(T(padNotaRow(paymentMethod, rupiah(paidAmount))));
+  }
 
   if (paidAmount > totalAmount) {
     if (changeAmount > 0) {

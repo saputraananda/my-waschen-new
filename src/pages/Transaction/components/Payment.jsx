@@ -3,6 +3,7 @@ import { Receipt, ArrowLeft, CreditCard, Save, Upload, Camera, Loader2, Lock } f
 import { formatEmployeeName } from '../../../utils/FormatName.js';
 import { formatRupiah, parseRupiah } from '../../../utils/FormatRupiah.js';
 import CascadingPaymentSelector, { isWalletPaymentMethod, walletOfMethod, customerWalletBalances } from '../../../components/CascadingPaymentSelector.jsx';
+import SplitPaymentLines from '../../../components/SplitPaymentLines.jsx';
 import QcCameraModal from '../../../components/QcCameraModal.jsx';
 import { buildQcPhotoLines, burnQcPhoto } from '../../../utils/qcPhotoStamp.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
@@ -49,7 +50,11 @@ export default function Payment({
   isCrossTransfer = false,
   setIsCrossTransfer,
   crossBankOutletId = 1,
-  setCrossBankOutletId
+  setCrossBankOutletId,
+  splitLines = [],
+  setSplitLines,
+  splitMainAmount = 0,
+  setSplitMainAmount
 }) {
   const { showAlert } = useAppDialog();
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -92,8 +97,10 @@ export default function Payment({
   // Potong saldo: DP tidak boleh melebihi saldo kategori itu
   const walletName = walletOfMethod(mainCategory);
   const walletBal = walletName ? (customerWalletBalances(selectedCustomer)[walletName] || 0) : null;
-  const walletShort = walletBal != null && walletBal < calculations.grandTotal;
-  const overWallet = isDP && walletBal != null && paidAmountNum > walletBal;
+  const isSplit = !isOutstanding && splitLines.length > 0;
+  // Split: saldo kurang boleh Lunas (sisanya metode lain); cek saldo per metode saat simpan
+  const walletShort = !isSplit && walletBal != null && walletBal < calculations.grandTotal;
+  const overWallet = !isSplit && isDP && walletBal != null && paidAmountNum > walletBal;
   const isValidDP = isDP && paidAmountNum > 0 && paidAmountNum < calculations.grandTotal && !overWallet;
   const isInvalidDP = isDP && !isValidDP;
 
@@ -101,7 +108,9 @@ export default function Payment({
   const hasProof = Boolean(paymentProofFile);
   const amountOk = isLunas || isValidDP;
   // Potong saldo member tercatat otomatis di mutasi saldo → tanpa bukti bayar
-  const canSubmit = isOutstanding || ((isCash || isMemberBalanceMethod || hasProof) && amountOk);
+  const canSubmit = isOutstanding || ((isSplit || isCash || isMemberBalanceMethod || hasProof) && amountOk);
+  // Nominal yang dibagi ke beberapa metode: Lunas = grand total, DP = nominal DP
+  const splitTotal = isDP ? paidAmountNum : calculations.grandTotal;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full animate-fade-in">
@@ -318,7 +327,7 @@ export default function Payment({
                   </button>
                   <button
                     type="button"
-                    disabled={walletBal != null && walletBal > 0 && !walletShort}
+                    disabled={!isSplit && walletBal != null && walletBal > 0 && !walletShort}
                     title={walletBal != null && walletBal > 0 && !walletShort ? `Saldo ${walletName} cukup — otomatis Lunas` : undefined}
                     onClick={() => {
                       setPaymentStatus('DP');
@@ -361,7 +370,7 @@ export default function Payment({
                   outlets={outlets}
                   paymentMethods={paymentMethods}
                   selectedCustomer={selectedCustomer}
-                  grandTotal={isDP && isMemberBalanceMethod ? paidAmountNum : calculations.grandTotal}
+                  grandTotal={isSplit ? splitMainAmount : isDP && isMemberBalanceMethod ? paidAmountNum : calculations.grandTotal}
                   allowPartialWallet
                 />
 
@@ -373,7 +382,7 @@ export default function Payment({
                 )}
 
                 {/* Potong saldo + DP tetap perlu nominal DP (yang dipotong dari saldo) */}
-                {(!isMemberBalanceMethod || isDP) && (
+                {(!isMemberBalanceMethod || isDP || isSplit) && (
                   <>
                     {isLunas ? (
                       <div>
@@ -479,6 +488,28 @@ export default function Payment({
                   </div>
                   <ProofFilePreview file={paymentProofFile} onRemove={() => setPaymentProofFile(null)} />
                 </div>
+                )}
+
+                {setSplitLines && (isLunas || isValidDP) && (
+                  <SplitPaymentLines
+                    total={splitTotal}
+                    main={{ mainCategory, edcCardType, isCrossTransfer, crossBankOutletId }}
+                    mainAmount={splitMainAmount}
+                    setMainAmount={setSplitMainAmount}
+                    lines={splitLines}
+                    setLines={setSplitLines}
+                    selectedCustomer={selectedCustomer}
+                    activeOutletId={activeOutletId}
+                    activeOutletName={activeOutletName}
+                    outlets={outlets}
+                    paymentMethods={paymentMethods}
+                    proofLabelPrefix="Bukti Bayar"
+                    startTotal={walletBal != null && walletBal < calculations.grandTotal ? calculations.grandTotal : splitTotal}
+                    onStart={() => {
+                      // Saldo kurang tadinya otomatis DP → dengan split bisa Lunas (sisanya metode lain)
+                      if (isDP && walletBal != null && walletBal < calculations.grandTotal) setPaymentStatus('Lunas');
+                    }}
+                  />
                 )}
               </>
             )}

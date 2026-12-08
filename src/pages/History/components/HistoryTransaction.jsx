@@ -37,6 +37,7 @@ import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMe
 import PaymentProofFields from '../../../components/PaymentProofFields.jsx';
 import BackdatePaymentField, { paidDatePayload } from '../../../components/BackdatePaymentField.jsx';
 import PaymentAmountField, { PAY_MODE_FULL, resolvePayAmount } from '../../../components/PaymentAmountField.jsx';
+import SplitPaymentLines, { computeSplitPayments, validateSplitPayments, buildSplitPayload } from '../../../components/SplitPaymentLines.jsx';
 import ModalLacakNota from '../../../components/ModalLacakNota.jsx';
 import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 import DateModeFilter from '../../../components/DateModeFilter.jsx';
@@ -224,6 +225,11 @@ export default function HistoryTransaction({
   // Lunas (dikunci = sisa) atau Bayar Sebagian (DP susulan)
   const [payMode, setPayMode] = useState(PAY_MODE_FULL);
   const [payAmountText, setPayAmountText] = useState('');
+  // Split payment (lebih dari 1 metode): metode 1 = pilihan utama, baris tambahan di splitLines
+  const [splitLines, setSplitLines] = useState([]);
+  const [splitMainAmount, setSplitMainAmount] = useState(0);
+  const splitMain = () => ({ mainCategory, edcCardType, isCrossTransfer, crossBankOutletId, proofFile });
+  const splitTotalNow = () => resolvePayAmount(payMode, payAmountText, remainingOf(paymentModalOrder)).amount;
   const [proofFile, setProofFile] = useState(null);
   const [cashProof, setCashProof] = useState(null);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
@@ -321,6 +327,8 @@ export default function HistoryTransaction({
     setPaidDate('');
     setPayMode(PAY_MODE_FULL);
     setPayAmountText('');
+    setSplitLines([]);
+    setSplitMainAmount(0);
     setProofFile(null);
     setIsLoadingPayment(true);
     try {
@@ -363,6 +371,19 @@ export default function HistoryTransaction({
     if (!paymentModalOrder) return;
     if (normalizePaymentStatus(paymentModalOrder.paymentStatus) === 'Lunas' || remainingOf(paymentModalOrder) <= 0) {
       showAlert({ title: 'Sudah Lunas', message: 'Nota ini sudah lunas.', type: 'error' });
+      return;
+    }
+    if (splitLines.length) {
+      const splitCheck = resolvePayAmount(payMode, payAmountText, remainingOf(paymentModalOrder));
+      const splitErr = splitCheck.error || validateSplitPayments(
+        computeSplitPayments({ total: splitCheck.amount, main: splitMain(), mainAmount: splitMainAmount, lines: splitLines }),
+        { total: splitCheck.amount, customer: paymentModalOrder }
+      );
+      if (splitErr) {
+        showAlert({ title: 'Split Belum Sesuai', message: splitErr, type: 'warning' });
+        return;
+      }
+      setShowPayPinModal(true);
       return;
     }
     if (mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory) && !proofFile && !paymentProofOptional()) {
@@ -456,7 +477,21 @@ export default function HistoryTransaction({
         proofUrl = up.data?.data?.paymentProofUrl || proofUrl;
       }
 
+      // Split: unggah bukti tiap metode lalu kirim rincian per metode
+      const splitPays = splitLines.length
+        ? await buildSplitPayload(
+          computeSplitPayments({ total: payPlan.amount, main: { ...splitMain(), proofFile: null }, mainAmount: splitMainAmount, lines: splitLines }),
+          {
+            activeOutletId: localStorage.getItem('activeOutletId') || 2,
+            activeOutletName: localStorage.getItem('activeOutletName') || 'Waschen Laundry Citra Gran',
+            outlets,
+            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null
+          }
+        )
+        : undefined;
+
       const res = await axios.patch(`/api/history/transactions/${txnId}/payment`, {
+        payments: splitPays,
         additionalAmount: payPlan.amount,
         partial: payPlan.partial,
         paymentMethod: resolvedMethod,
@@ -479,7 +514,7 @@ export default function HistoryTransaction({
           : t
       )));
 
-      if (mainCategory === 'Tunai') {
+      if (mainCategory === 'Tunai' || splitLines.some((l) => l.mainCategory === 'Tunai')) {
         setCashProof({ txnId, orderNo: paymentModalOrder.id });
         setProofFile(null);
         // Ringkasan modal (Sudah Bayar / Sisa / riwayat) ikut diperbarui
@@ -1573,7 +1608,7 @@ export default function HistoryTransaction({
                         outlets={outlets}
                         paymentMethods={paymentMethods}
                         selectedCustomer={paymentModalOrder}
-                        grandTotal={payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
+                        grandTotal={splitLines.length ? splitMainAmount : payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
                       />
                       <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={paymentModalOrder.rawDate} />
 
@@ -1583,6 +1618,23 @@ export default function HistoryTransaction({
                         onModeChange={(m) => { setPayMode(m); setPayAmountText(''); }}
                         amount={payAmountText}
                         onAmountChange={setPayAmountText}
+                      />
+                      <SplitPaymentLines
+                        total={splitTotalNow()}
+                        main={splitMain()}
+                        mainAmount={splitMainAmount}
+                        setMainAmount={setSplitMainAmount}
+                        lines={splitLines}
+                        setLines={setSplitLines}
+                        selectedCustomer={paymentModalOrder}
+                        activeOutletId={localStorage.getItem('activeOutletId') || 2}
+                        activeOutletName={localStorage.getItem('activeOutletName') || 'Waschen Laundry Citra Gran'}
+                        outlets={outlets}
+                        paymentMethods={paymentMethods}
+                        proofLabelPrefix={paymentModalOrder.id}
+                        mainProof={mainCategory !== 'Tunai' && !isWalletPaymentMethod(mainCategory)
+                          ? <PaymentProofFields orderNo={`${paymentModalOrder.id} (Metode 1)`} file={proofFile} onFile={setProofFile} />
+                          : null}
                       />
 
                       <div>
@@ -1600,7 +1652,7 @@ export default function HistoryTransaction({
 
                       </>}
 
-                      {cashProof ? (
+                      {!cashProof && splitLines.length > 0 ? null : cashProof ? (
                         <div className="space-y-2">
                           <p className="text-[11px] font-bold text-slate-600 leading-relaxed">
                             Pembayaran tunai tersimpan. Unggah foto nota yang sudah ditandatangani konsumen.

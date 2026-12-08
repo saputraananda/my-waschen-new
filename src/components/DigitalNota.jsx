@@ -3,7 +3,7 @@ import { buildCustomerTrackingUrl } from '../utils/customerTrackingUrl.js';
 import { DEFAULT_CUSTOMER_SETTINGS } from '../utils/printerSettings.js';
 import { WIB_TZ, addWibDays, toWibDateKey } from '../utils/wib.js';
 import { getNotaPricing, itemParfumeLabel } from '../utils/notaPricing.js';
-import { getMemberNotaRows } from '../utils/notaLayout.js';
+import { getMemberNotaRows, groupNotaItems } from '../utils/notaLayout.js';
 
 /**
  * Satu sumber kalimat nota digital (WhatsApp / preview).
@@ -33,6 +33,12 @@ function formatQtyUnit(it) {
   return `${num} ${unit}`;
 }
 
+/**
+ * Per layanan (item kembar sudah digabung seperti nota thermal):
+ *   ✦ *Cuci Kering Kiloan*
+ *   ↳ 5,0 Kg × Rp8.000
+ *   *Rp40.000*
+ */
 function itemBlock(it) {
   const name = it?.name || it?.serviceName || 'Layanan';
   const unit = Number(it?.unitPrice) || 0;
@@ -40,9 +46,9 @@ function itemBlock(it) {
   const parf = itemParfumeLabel(it);
   return [
     `✦ *${name}*`,
-    `${formatQtyUnit(it)} · ${formatRp(unit)}`,
-    ...(parf ? [`🌸 Parfum: ${parf}`] : []),
-    ...(it?.isGoGreen ? [`🌱 Kemasan Go-Green${Number(it.goGreenDiscount) > 0 ? `: -${formatRp(it.goGreenDiscount)}` : ''}`] : []),
+    `↳ ${formatQtyUnit(it)}${unit > 0 ? ` × ${formatRp(unit)}` : ''}`,
+    ...(parf ? [`↳ 🌸 Parfum ${parf}`] : []),
+    ...(it?.isGoGreen ? [`↳ 🌱 Go-Green${Number(it.goGreenDiscount) > 0 ? ` -${formatRp(it.goGreenDiscount)}` : ''}`] : []),
     `*${formatRp(sub)}*`
   ].join('\n');
 }
@@ -141,8 +147,9 @@ export function buildDigitalNotaBody(receipt) {
   const orderNo = receipt.id || receipt.orderNo || '';
   const items = Array.isArray(receipt.items) ? receipt.items : [];
   const pricing = getNotaPricing(receipt);
+  const groups = groupNotaItems(items);
   const detail = items.length
-    ? items.map(itemBlock).join('\n\n')
+    ? groups.map(itemBlock).join('\n\n')
     : `✦ *${receipt.serviceType || receipt.category || 'Layanan Laundry'}*`;
 
   return [

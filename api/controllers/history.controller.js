@@ -4,7 +4,7 @@ import { getEmployeeNames, fillFallbackNames } from '../utils/employeeName.js';
 import { myWaschenPool } from '../db/pool.js';
 import { emitDashboardRefresh } from '../socket.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
-import { getWalletBalances } from '../utils/wallet.js';
+import { getWalletBalances, isWalletMethod } from '../utils/wallet.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
 import { resolvePaidAt, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
 import {
@@ -327,7 +327,9 @@ export const updateTransactionPayment = async (req, res) => {
       cashierEmployeeId,
       paidDate,
       // true = bayar sebagian (cicil/DP susulan): nominal < sisa tagihan, status jadi DP
-      partial
+      partial,
+      // Split payment: [{ method, amount, proofUrl }] — jumlahnya = nominal yang dibayar sekarang
+      payments: rawPayments
     } = req.body;
     const isPartial = partial === true || partial === 'true' || partial === 1 || partial === '1';
 
@@ -402,33 +404,60 @@ export const updateTransactionPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: paid.error });
     }
 
-    const method = paymentMethod || order.payment_method || 'Tunai';
     const settlerId = cashierEmployeeId || order.cashier_employee_id || null;
 
-    // Saldo Member: potong nominal yang dibayar dari saldo; metode lain tidak mengubah saldo.
-    const depositResult = await applyDepositOnPayment(connection, {
-      customerId: order.customer_id,
-      orderNo: order.order_no,
-      grandTotal: payNow,
-      paymentMethod: method,
-      outletId: order.outlet_id,
-      cashierEmployeeId: settlerId
-    });
+    // Satu metode (lama) atau split beberapa metode; Potong Saldo tanpa bukti bayar
+    const chunks = (Array.isArray(rawPayments) && rawPayments.length > 1
+      ? rawPayments
+      : [{ method: paymentMethod || order.payment_method || 'Tunai', amount: payNow, proofUrl: paymentProofUrl }]
+    ).map((c) => ({
+      method: String(c?.method || 'Tunai').trim() || 'Tunai',
+      amount: Math.round((parseFloat(c?.amount) || 0) * 100) / 100,
+      proofUrl: isWalletMethod(c?.method) ? null : (c?.proofUrl || null)
+    }));
+    if (chunks.length > 5 || chunks.some((c) => !(c.amount > 0))
+      || Math.abs(chunks.reduce((sum, c) => sum + c.amount, 0) - payNow) > 0.5) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Jumlah pembayaran split harus sama dengan nominal bayar Rp ${payNow.toLocaleString('id-ID')} (maks. 5 metode)`
+      });
+    }
+    if (chunks.length === 1) chunks[0].amount = payNow;
+    const method = chunks[chunks.length - 1].method;
 
-    await insertPaymentLog(connection, {
-      transactionId: order.id,
-      logType: isPartial ? 'DP' : (currentPaid <= 0 ? 'Lunas' : 'Pelunasan'),
-      amount: payNow,
-      paymentMethod: method,
-      paymentProofUrl: paymentProofUrl || null,
-      notes: (notes || (isPartial
-        ? `Bayar sebagian nota ${order.order_no} (sisa Rp ${newRemaining.toLocaleString('id-ID')})`
-        : `Pelunasan nota ${order.order_no}`)) + backdateNote(paid),
-      cashierEmployeeId: settlerId,
-      createdAt: paymentLogCreatedAt(paid)
-    });
+    let depositResult = null;
+    let paidSoFar = currentPaid;
+    for (const [ci, ch] of chunks.entries()) {
+      // Saldo: potong nominal metode ini dari saldo kategorinya; metode lain tidak mengubah saldo.
+      const dep = await applyDepositOnPayment(connection, {
+        customerId: order.customer_id,
+        orderNo: order.order_no,
+        grandTotal: ch.amount,
+        paymentMethod: ch.method,
+        outletId: order.outlet_id,
+        cashierEmployeeId: settlerId
+      });
+      if (dep?.depositDelta) depositResult = { depositDelta: (depositResult?.depositDelta || 0) + dep.depositDelta };
+      paidSoFar = Math.round((paidSoFar + ch.amount) * 100) / 100;
+      const isLast = ci === chunks.length - 1;
+      const splitNote = chunks.length > 1 ? ` · split ${ci + 1}/${chunks.length}` : '';
+      const sisaNow = Math.max(0, Math.round((grandTotal - paidSoFar) * 100) / 100);
+      await insertPaymentLog(connection, {
+        transactionId: order.id,
+        logType: !isLast || isPartial ? 'DP' : (currentPaid <= 0 && ci === 0 ? 'Lunas' : 'Pelunasan'),
+        amount: ch.amount,
+        paymentMethod: ch.method,
+        paymentProofUrl: ch.proofUrl,
+        notes: (notes || (!isLast || isPartial
+          ? `Bayar sebagian nota ${order.order_no} (sisa Rp ${sisaNow.toLocaleString('id-ID')})`
+          : `Pelunasan nota ${order.order_no}`)) + splitNote + backdateNote(paid),
+        cashierEmployeeId: settlerId,
+        createdAt: paymentLogCreatedAt(paid)
+      });
+    }
 
-    const proofUrl = paymentProofUrl || order.payment_proof_url;
+    const proofUrl = [...chunks].reverse().find((c) => c.proofUrl)?.proofUrl || order.payment_proof_url;
 
     if (isPartial) {
       // Masih ada sisa: status DP, belum ada settled_* (diisi saat lunas)
@@ -492,6 +521,7 @@ export const updateTransactionPayment = async (req, res) => {
         orderNo: order.order_no,
         paymentStatus: isPartial ? 'DP' : 'Lunas',
         paymentMethod: method,
+        payments: chunks.map((c) => ({ method: c.method, amount: c.amount })),
         paidAmount: isPartial ? newPaid : grandTotal,
         changeAmount: 0,
         remaining: isPartial ? newRemaining : 0,

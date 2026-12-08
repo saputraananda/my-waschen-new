@@ -14,9 +14,11 @@ import {
   Plus,
   Users
 } from 'lucide-react';
-import CascadingPaymentSelector, { resolvePaymentMethodString } from './CascadingPaymentSelector.jsx';
+import CascadingPaymentSelector, { resolvePaymentMethodString, isWalletPaymentMethod, walletOfMethod } from './CascadingPaymentSelector.jsx';
 import BackdatePaymentField, { paidDatePayload, toWibYmd } from './BackdatePaymentField.jsx';
 import PaymentProofFields from './PaymentProofFields.jsx';
+import { RupiahAmountInput } from './SplitPaymentLines.jsx';
+import { formatRupiah } from '../utils/FormatRupiah.js';
 import PinVerifyModal from '../pages/Shift/PinVerifyModal.jsx';
 import { paymentProofOptional } from '../utils/authSession.js';
 import { formatWibDateTime } from '../utils/wib.js';
@@ -56,6 +58,42 @@ export default function CombinedReceiptModal({
   const [joinResults, setJoinResults] = useState([]);
   const [joinSearching, setJoinSearching] = useState(false);
   const payerId = Number(customer?.dbId || customer?.id) || 0;
+
+  // Saldo per kategori PEMBAYAR (Member/Deposit/Kompensasi/...) supaya opsi Potong Saldo muncul
+  const [walletBalances, setWalletBalances] = useState(null);
+  useEffect(() => {
+    if (!isOpen || !payerId) return undefined;
+    let alive = true;
+    axios
+      .get(`/api/customers/${payerId}/wallets`)
+      .then((res) => alive && setWalletBalances(res.data?.data || null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isOpen, payerId]);
+  const payerWithWallets = useMemo(
+    () => (walletBalances ? { ...customer, walletBalances } : customer),
+    [customer, walletBalances]
+  );
+  const isWalletPay = isWalletPaymentMethod(mainCategory);
+  const noProof = mainCategory === 'Tunai' || isWalletPay;
+
+  // Split payment: metode ke-2 dst. Baris terakhir otomatis = sisa tagihan.
+  const [mainAmount, setMainAmount] = useState(0);
+  const [splitLines, setSplitLines] = useState([]);
+  const isSplit = splitLines.length > 0;
+  const newSplitLine = () => ({
+    key: Date.now() + Math.random(),
+    mainCategory: 'Tunai',
+    edcCardType: 'Debit Card',
+    isCrossTransfer: false,
+    crossBankOutletId: 1,
+    amount: 0,
+    proofFile: null
+  });
+  const updateSplitLine = (key, patch) =>
+    setSplitLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const ownUnpaidOrders = useMemo(() => {
     return outstandingOrders.filter((o) => {
@@ -140,6 +178,8 @@ export default function CombinedReceiptModal({
       setPaymentProofUrl('');
       setNotes('');
       setPaidDate('');
+      setSplitLines([]);
+      setMainAmount(0);
     }
   }, [isOpen, ownUnpaidOrders]);
 
@@ -162,6 +202,53 @@ export default function CombinedReceiptModal({
     .filter(Boolean)
     .sort()
     .pop();
+
+  // Nominal per metode: baris terakhir = sisa (total − baris lain)
+  const splitPayments = (() => {
+    if (!isSplit) return [];
+    const lines = [
+      { key: 'main', mainCategory, edcCardType, isCrossTransfer, crossBankOutletId, amount: Number(mainAmount) || 0, proofFile },
+      ...splitLines.map((l) => ({ ...l, amount: Number(l.amount) || 0 }))
+    ];
+    const others = lines.slice(0, -1).reduce((sum, l) => sum + l.amount, 0);
+    lines[lines.length - 1].amount = Math.max(0, totalSelectedAmount - others);
+    return lines;
+  })();
+  const splitAllocated = splitPayments.slice(0, -1).reduce((sum, l) => sum + l.amount, 0);
+
+  const walletBalOf = (cat) => {
+    const w = walletOfMethod(cat);
+    return w ? Number(walletBalances?.[w]) || 0 : 0;
+  };
+
+  // Pilih Potong Saldo yang kurang → otomatis split: saldo dipakai habis, sisanya metode lain
+  const handleMainCategory = (cat) => {
+    setMainCategory(cat);
+    if (!isSplit && isWalletPaymentMethod(cat)) {
+      const bal = walletBalOf(cat);
+      if (bal > 0 && bal < totalSelectedAmount) {
+        setMainAmount(bal);
+        setSplitLines([newSplitLine()]);
+      }
+    }
+  };
+
+  const startSplit = () => {
+    const bal = isWalletPay ? walletBalOf(mainCategory) : 0;
+    setMainAmount(bal > 0 && bal < totalSelectedAmount ? bal : Math.floor(totalSelectedAmount / 2));
+    setSplitLines([newSplitLine()]);
+  };
+  const removeSplitLine = (key) => setSplitLines((prev) => prev.filter((l) => l.key !== key));
+  // Tambah metode: sisa saat ini dibagi dua antara baris terakhir lama & baris baru
+  const addSplitLine = () => {
+    if (splitLines.length >= 3) return;
+    const remainder = splitPayments[splitPayments.length - 1]?.amount || 0;
+    const half = Math.floor(remainder / 2);
+    setSplitLines((prev) => [
+      ...prev.map((l, i) => (i === prev.length - 1 ? { ...l, amount: half } : l)),
+      newSplitLine()
+    ]);
+  };
 
 
   if (!isOpen) return null;
@@ -219,7 +306,46 @@ export default function CombinedReceiptModal({
       return;
     }
 
-    if (mainCategory !== 'Tunai' && !proofFile && !paymentProofUrl && !paymentProofOptional()) {
+    if (isSplit) {
+      if (splitPayments.some((l) => !(l.amount > 0)) || splitAllocated >= totalSelectedAmount) {
+        setErrorMessage('Nominal tiap metode harus lebih dari 0 dan totalnya sama dengan total tagihan.');
+        return;
+      }
+      const need = {};
+      for (const l of splitPayments) {
+        const w = walletOfMethod(l.mainCategory);
+        if (w) need[w] = (need[w] || 0) + l.amount;
+      }
+      for (const [w, amt] of Object.entries(need)) {
+        const bal = Number(walletBalances?.[w]) || 0;
+        if (bal < amt) {
+          setErrorMessage(`Saldo ${w} tidak cukup (Rp ${bal.toLocaleString('id-ID')}) untuk Rp ${amt.toLocaleString('id-ID')}.`);
+          return;
+        }
+      }
+      const missingProof = splitPayments.find(
+        (l) => l.mainCategory !== 'Tunai' && !isWalletPaymentMethod(l.mainCategory) && !l.proofFile &&
+          !(l.key === 'main' && paymentProofUrl)
+      );
+      if (missingProof && !paymentProofOptional()) {
+        setErrorMessage(`Bukti bayar ${missingProof.mainCategory} wajib diunggah.`);
+        return;
+      }
+      setErrorMessage('');
+      setShowPayPinModal(true);
+      return;
+    }
+
+    if (isWalletPay) {
+      const w = walletOfMethod(mainCategory);
+      const bal = Number(walletBalances?.[w]) || 0;
+      if (bal < totalSelectedAmount) {
+        setErrorMessage(`Saldo ${w} tidak cukup (Rp ${bal.toLocaleString('id-ID')}). Kurangi nota yang dipilih atau pakai metode lain.`);
+        return;
+      }
+    }
+
+    if (!noProof && !proofFile && !paymentProofUrl && !paymentProofOptional()) {
       setErrorMessage('Foto atau PDF bukti bayar wajib untuk pembayaran selain tunai.');
       return;
     }
@@ -252,8 +378,8 @@ export default function CombinedReceiptModal({
     setErrorMessage('');
 
     try {
-      let proofUrl = mainCategory === 'Tunai' ? '' : paymentProofUrl;
-      if (mainCategory !== 'Tunai' && proofFile) {
+      let proofUrl = noProof ? '' : paymentProofUrl;
+      if (!noProof && proofFile) {
         const formData = new FormData();
         formData.append('proof', proofFile);
         if (paymentProofUrl) formData.append('oldUrl', paymentProofUrl);
@@ -277,7 +403,44 @@ export default function CombinedReceiptModal({
         activeOutletName
       });
 
+      // Split payment: unggah bukti tiap metode non-tunai lalu kirim rincian per metode
+      let payments;
+      if (isSplit) {
+        payments = [];
+        for (const l of splitPayments) {
+          const method = resolvePaymentMethodString({
+            mainCategory: l.mainCategory,
+            edcCardType: l.edcCardType,
+            isCrossTransfer: l.isCrossTransfer,
+            crossBankOutletId: l.crossBankOutletId,
+            activeOutletId,
+            activeOutletName
+          });
+          const lineNoProof = l.mainCategory === 'Tunai' || isWalletPaymentMethod(l.mainCategory);
+          let lineProof = '';
+          if (!lineNoProof) {
+            if (l.key === 'main') {
+              lineProof = proofUrl;
+            } else if (l.proofFile) {
+              const fd = new FormData();
+              fd.append('proof', l.proofFile);
+              const up = await axios.post('/api/upload', fd, {
+                headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }
+              });
+              lineProof = up.data?.url || '';
+              if (!lineProof) {
+                setErrorMessage(`Gagal mengunggah bukti ${l.mainCategory}.`);
+                setIsSubmitting(false);
+                return;
+              }
+            }
+          }
+          payments.push({ method, amount: l.amount, proofUrl: lineProof || null });
+        }
+      }
+
       const payload = {
+        payments,
         customerId: customer?.dbId || customer?.id,
         outletId: activeOutletId || parseInt(localStorage.getItem('activeOutletId'), 10) || 2,
         cashierEmployeeId: resolvedCashierId,
@@ -523,9 +686,20 @@ export default function CombinedReceiptModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
+              {isSplit && (
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-black text-[#5f1340] uppercase tracking-wider">Metode 1</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold text-slate-500">Nominal</span>
+                    <RupiahAmountInput value={mainAmount} onChange={setMainAmount} />
+                  </div>
+                </div>
+              )}
               <CascadingPaymentSelector
+                allowPartialWallet
+                partialWalletLabel="sisanya metode lain"
                 mainCategory={mainCategory}
-                setMainCategory={setMainCategory}
+                setMainCategory={handleMainCategory}
                 edcCardType={edcCardType}
                 setEdcCardType={setEdcCardType}
                 isCrossTransfer={isCrossTransfer}
@@ -534,9 +708,103 @@ export default function CombinedReceiptModal({
                 setCrossBankOutletId={setCrossBankOutletId}
                 activeOutletId={activeOutletId}
                 activeOutletName={activeOutletName}
-                selectedCustomer={customer}
-                grandTotal={totalSelectedAmount}
+                selectedCustomer={payerWithWallets}
+                grandTotal={isSplit ? splitPayments[0]?.amount || 0 : totalSelectedAmount}
               />
+              {isSplit && !noProof && (
+                <div className="mt-3">
+                  <PaymentProofFields orderNo="Pelunasan Gabungan" file={proofFile} onFile={setProofFile} />
+                </div>
+              )}
+            </div>
+
+            {splitPayments.slice(1).map((l, idx) => {
+              const isLast = idx === splitLines.length - 1;
+              const lineWallet = isWalletPaymentMethod(l.mainCategory);
+              return (
+                <div key={l.key} className="sm:col-span-2 p-4 border border-dashed border-[#5f1340]/30 rounded-2xl bg-[#fdf7fa] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black text-[#5f1340] uppercase tracking-wider">Metode {idx + 2}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-slate-500">{isLast ? 'Sisa' : 'Nominal'}</span>
+                      {isLast ? (
+                        <span className="w-40 px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-sm font-black text-right text-[#313030]">
+                          Rp {formatRupiah(l.amount) || '0'}
+                        </span>
+                      ) : (
+                        <RupiahAmountInput value={l.amount} onChange={(v) => updateSplitLine(l.key, { amount: v })} />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeSplitLine(l.key)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        title="Hapus metode ini"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <CascadingPaymentSelector
+                    allowPartialWallet
+                    partialWalletLabel="sisanya metode lain"
+                    mainCategory={l.mainCategory}
+                    setMainCategory={(v) => updateSplitLine(l.key, { mainCategory: v })}
+                    edcCardType={l.edcCardType}
+                    setEdcCardType={(v) => updateSplitLine(l.key, { edcCardType: v })}
+                    isCrossTransfer={l.isCrossTransfer}
+                    setIsCrossTransfer={(v) => updateSplitLine(l.key, { isCrossTransfer: v })}
+                    crossBankOutletId={l.crossBankOutletId}
+                    setCrossBankOutletId={(v) => updateSplitLine(l.key, { crossBankOutletId: v })}
+                    activeOutletId={activeOutletId}
+                    activeOutletName={activeOutletName}
+                    selectedCustomer={payerWithWallets}
+                    grandTotal={l.amount}
+                  />
+                  {l.mainCategory !== 'Tunai' && !lineWallet && (
+                    <PaymentProofFields
+                      orderNo={`Pelunasan Gabungan (Metode ${idx + 2})`}
+                      file={l.proofFile}
+                      onFile={(f) => updateSplitLine(l.key, { proofFile: f })}
+                    />
+                  )}
+                </div>
+              );
+            })}
+
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+              {!isSplit ? (
+                <button
+                  type="button"
+                  onClick={startSplit}
+                  className="px-3.5 py-2 rounded-xl border border-[#5f1340]/40 text-[#5f1340] text-xs font-bold hover:bg-[#5f1340]/5 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Split Pembayaran (lebih dari 1 metode)
+                </button>
+              ) : (
+                <>
+                  {splitLines.length < 3 && (
+                    <button
+                      type="button"
+                      onClick={addSplitLine}
+                      className="px-3.5 py-2 rounded-xl border border-[#5f1340]/40 text-[#5f1340] text-xs font-bold hover:bg-[#5f1340]/5 cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Tambah Metode
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSplitLines([])}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 cursor-pointer"
+                  >
+                    Batalkan Split
+                  </button>
+                  {splitAllocated >= totalSelectedAmount && (
+                    <span className="text-[11px] font-bold text-rose-600">
+                      Nominal metode sebelumnya melebihi total tagihan.
+                    </span>
+                  )}
+                </>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -553,8 +821,12 @@ export default function CombinedReceiptModal({
               </p>
             </div>
 
-            <div className="sm:col-span-2">
-              {mainCategory === 'Tunai' ? (
+            <div className={`sm:col-span-2 ${isSplit ? 'hidden' : ''}`}>
+              {isWalletPay ? (
+                <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
+                  Potong saldo: tanpa bukti bayar.
+                </p>
+              ) : mainCategory === 'Tunai' ? (
                 <p className="text-[11px] font-bold text-slate-500 leading-relaxed">
                   Pembayaran tunai: bukti diunggah setelah nota dicetak dan ditandatangani konsumen.
                 </p>

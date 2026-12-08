@@ -43,7 +43,9 @@ export default function CascadingPaymentSelector({
   grandTotal = 0,
   hideMemberBalance = false,
   /** Nota baru: saldo kurang tetap bisa dipilih (jadi DP sebesar saldo, sisanya piutang). */
-  allowPartialWallet = false
+  allowPartialWallet = false,
+  /** Teks opsi saldo kurang saat allowPartialWallet (default "jadi DP"). */
+  partialWalletLabel = 'jadi DP'
 }) {
   // 1. Extract unique main groups directly from DB records in paymentMethods
   const mainGroupList = useMemo(() => {
@@ -161,7 +163,7 @@ export default function CascadingPaymentSelector({
               if (allowPartialWallet && bal > 0 && bal < grandTotal) {
                 return (
                   <option key={cat.id} value={cat.id}>
-                    {cat.label} (Saldo: Rp {bal.toLocaleString('id-ID')} · jadi DP)
+                    {cat.label} (Saldo: Rp {bal.toLocaleString('id-ID')} · {partialWalletLabel})
                   </option>
                 );
               }

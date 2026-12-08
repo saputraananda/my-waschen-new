@@ -7,6 +7,7 @@ import HeaderNav from '../../components/HeaderNav';
 import { formatName, formatEmployeeName } from '../../utils/FormatName.js';
 import { getBankAccountForOutlet, OUTLET_BANK_ACCOUNTS } from '../../utils/bankAccounts.js';
 import { resolvePaymentMethodString, isWalletPaymentMethod, walletOfMethod, customerWalletBalances } from '../../components/CascadingPaymentSelector.jsx';
+import { computeSplitPayments, validateSplitPayments, buildSplitPayload } from '../../components/SplitPaymentLines.jsx';
 import {
   ShoppingBag as IconBag,
   Users as IconUsers,
@@ -270,6 +271,9 @@ export default function TransactionPage() {
   const [crossBankOutletId, setCrossBankOutletId] = useState(draft?.crossBankOutletId ?? 1);
   const [paidAmountInput, setPaidAmountInput] = useState(draft?.paidAmountInput ?? '');
   const [paymentProofFile, setPaymentProofFile] = useState(null);
+  // Split payment (lebih dari 1 metode): metode 1 = pilihan utama, baris tambahan di splitLines
+  const [splitLines, setSplitLines] = useState([]);
+  const [splitMainAmount, setSplitMainAmount] = useState(0);
 
   // Item Config Modal
   const [configuringItem, setConfiguringItem] = useState(null);
@@ -811,7 +815,8 @@ export default function TransactionPage() {
 
     // Promo member otomatis: tier cocok, Lunas, (bila disyaratkan) bayar Potong Saldo Member
     const tier = activeMemberTier(selectedCustomer);
-    const payBalance = mainCategory === 'Potong Saldo Member';
+    // Split: tidak dibayar penuh dengan saldo → promo khusus Saldo Member tidak berlaku
+    const payBalance = mainCategory === 'Potong Saldo Member' && splitLines.length === 0;
     let memberPromo = null;
     let memberDiscount = 0;
     // Promo member yang bisa didapat customer ini (untuk info sebelum pilih metode bayar)
@@ -855,7 +860,7 @@ export default function TransactionPage() {
       memberPromoHint,
       grandTotal
     };
-  }, [cartItems, isExpress, activePromo, autoPromos, selectedCustomer, mainCategory, paymentStatus]);
+  }, [cartItems, isExpress, activePromo, autoPromos, selectedCustomer, mainCategory, paymentStatus, splitLines.length]);
 
   const isMemberBalanceMethod = isWalletPaymentMethod(mainCategory);
   // Saldo kategori yang dipilih (Potong Saldo ...). null = bukan metode saldo.
@@ -864,7 +869,8 @@ export default function TransactionPage() {
     : null;
 
   useEffect(() => {
-    if (isOutstandingDropOff) return;
+    // Split aktif: status & nominal diatur kasir (saldo kurang tidak otomatis jadi DP)
+    if (isOutstandingDropOff || splitLines.length) return;
     const total = calculations.grandTotal;
     const paid = parseRupiah(paidAmountInput);
     // Potong saldo = pakai saldo semaksimal mungkin:
@@ -886,7 +892,7 @@ export default function TransactionPage() {
       const half = Math.floor(total / 2);
       setPaidAmountInput(formatRupiah(total > 100000 ? Math.max(50000, half) : half));
     }
-  }, [paymentStatus, calculations.grandTotal, isMemberBalanceMethod, isOutstandingDropOff, walletBal]);
+  }, [paymentStatus, calculations.grandTotal, isMemberBalanceMethod, isOutstandingDropOff, walletBal, splitLines.length]);
 
   // Simpan draf setiap ada perubahan (hanya jika pelanggan sudah dipilih)
   const orderDoneRef = useRef(false);
@@ -978,8 +984,28 @@ export default function TransactionPage() {
     const paidAmountNum = parseRupiah(paidAmountInput);
     const isOutstanding = paymentStatus === 'Outstanding';
     const isCash = mainCategory === 'Tunai';
+    // Split payment: nominal per metode = Lunas (grand total) atau nominal DP
+    const splitActive = !isOutstanding && splitLines.length > 0;
+    const splitPayments = splitActive
+      ? computeSplitPayments({
+        total: paymentStatus === 'DP' ? paidAmountNum : calculations.grandTotal,
+        main: { mainCategory, edcCardType, isCrossTransfer, crossBankOutletId, proofFile: paymentProofFile },
+        mainAmount: splitMainAmount,
+        lines: splitLines
+      })
+      : null;
+    if (splitActive) {
+      const splitErr = validateSplitPayments(splitPayments, {
+        total: paymentStatus === 'DP' ? paidAmountNum : calculations.grandTotal,
+        customer: paymentCustomer
+      });
+      if (splitErr) {
+        showAlert({ title: 'Split Belum Sesuai', message: splitErr, type: 'warning' });
+        return;
+      }
+    }
     // Outlet Event: bukti bayar boleh menyusul (diunggah dari Detail Transaksi)
-    if (!isOutstanding && !isCash && !isMemberBalanceMethod && !paymentProofFile && !paymentProofOptional()) {
+    if (!splitActive && !isOutstanding && !isCash && !isMemberBalanceMethod && !paymentProofFile && !paymentProofOptional()) {
       showAlert({
         title: 'Bukti Pembayaran Wajib',
         message: 'Foto atau PDF bukti bayar wajib dilampirkan, kecuali nota outstanding.',
@@ -1056,6 +1082,8 @@ export default function TransactionPage() {
       paymentStatus: resolvedStatus,
       paymentMethod: isOutstanding ? '-' : resolvedPaymentMethod,
       paidAmount: resolvedPaidAmount,
+      // Split: rincian per metode (bukti diunggah setelah PIN, lihat submitOrderWithCashier)
+      _split: splitPayments,
       isDelivery,
       // Alamat kosong → NULL (bukan '-') supaya tampilan antar tetap jatuh ke alamat customer bila nanti diisi
       deliveryAddress: isDelivery
@@ -1108,8 +1136,13 @@ export default function TransactionPage() {
     const proofFile = paymentProofFile;
 
     try {
+      const { _split: splitPlan, ...orderBody } = payload;
+      const payments = splitPlan
+        ? await buildSplitPayload(splitPlan, { activeOutletId, activeOutletName, outlets })
+        : undefined;
       const res = await axios.post('/api/transactions', {
-        ...payload,
+        ...orderBody,
+        payments,
         cashierEmployeeId: resolvedCashierId
       });
 
@@ -1117,7 +1150,7 @@ export default function TransactionPage() {
       const txnDbId = orderResult?.id;
       const orderId = orderResult?.order_no || `WS-${Date.now().toString().slice(-6)}`;
 
-      if (proofFile && txnDbId && !/^tunai$/i.test(String(payload.paymentMethod || ''))) {
+      if (!payments && proofFile && txnDbId && !/^tunai$/i.test(String(payload.paymentMethod || ''))) {
         const fd = new FormData();
         fd.append('proof', proofFile);
         await axios.post(`/api/transactions/${txnDbId}/payment-proof`, fd, {
@@ -1182,6 +1215,7 @@ export default function TransactionPage() {
         paymentStatus: orderResult?.payment_status || payload.paymentStatus,
         paymentMethod: orderResult?.payment_method || payload.paymentMethod,
         paidAmount: parseFloat(orderResult?.paid_amount) || payloadPaid,
+        payments: orderResult?.payments || null,
         changeAmount: 0,
         depositAdded: 0,
         createdAt: new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
@@ -1197,6 +1231,8 @@ export default function TransactionPage() {
 
       setPendingOrderPayload(null);
       setPaymentProofFile(null);
+      setSplitLines([]);
+      setSplitMainAmount(0);
       setIsOutstandingDropOff(false);
       setPaymentStatus('Lunas');
       orderDoneRef.current = true;
@@ -1501,6 +1537,10 @@ export default function TransactionPage() {
             setIsCrossTransfer={setIsCrossTransfer}
             crossBankOutletId={crossBankOutletId}
             setCrossBankOutletId={setCrossBankOutletId}
+            splitLines={splitLines}
+            setSplitLines={setSplitLines}
+            splitMainAmount={splitMainAmount}
+            setSplitMainAmount={setSplitMainAmount}
           />
         )}
 

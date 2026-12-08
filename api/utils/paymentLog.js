@@ -106,6 +106,7 @@ export async function attachProofToPaymentLog(db, { transactionId, paymentStatus
     `SELECT id FROM tr_payment_log
      WHERE transaction_id = ? AND log_type IN ('DP', 'Lunas', 'Pelunasan') AND amount > 0
        AND (payment_proof_url IS NULL OR payment_proof_url = '')
+       AND COALESCE(payment_method, '') NOT LIKE 'Potong Saldo%'
      ORDER BY id DESC LIMIT 1`,
     [transactionId]
   );
