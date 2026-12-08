@@ -170,7 +170,9 @@ export function ZoomViewer({ src, alt, title, onClose }) {
   return createPortal(
     <div
       data-zoom-viewer
-      className="fixed inset-0 z-[10000] flex flex-col bg-black/90 p-2 sm:p-4"
+      className="fixed inset-0 z-[10000] flex flex-col bg-black/90 px-2 sm:px-4"
+      // iPhone PWA (status bar transparan): tombol Tutup jangan tertutup notch
+      style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex shrink-0 items-center justify-between gap-3 pb-2 text-white">
@@ -179,7 +181,7 @@ export function ZoomViewer({ src, alt, title, onClose }) {
           type="button"
           onClick={onClose}
           aria-label="Tutup"
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 hover:bg-white/25 cursor-pointer transition-colors"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/20 hover:bg-white/30 cursor-pointer transition-colors"
         >
           <X className="h-5 w-5" />
         </button>

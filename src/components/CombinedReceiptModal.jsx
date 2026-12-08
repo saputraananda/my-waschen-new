@@ -486,8 +486,12 @@ export default function CombinedReceiptModal({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[120] bg-slate-900/75 backdrop-blur-xs flex justify-center items-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-3xl border border-[#e0e0e0] w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-4rem)] sm:max-h-[85vh] my-auto animate-fade-in">
+    <div
+      className="fixed inset-0 z-[120] bg-slate-900/75 backdrop-blur-xs flex justify-center items-center px-3 sm:px-6 overflow-y-auto"
+      // iPhone PWA (status bar transparan): jangan tertutup notch / home indicator
+      style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+    >
+      <div className="bg-white rounded-3xl border border-[#e0e0e0] w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[85vh] my-auto animate-fade-in">
         <div className="px-5 py-4 bg-gradient-to-r from-[#420a2c] via-[#5f1340] to-[#340722] text-white flex justify-between items-center shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/10 rounded-xl">
@@ -571,20 +575,18 @@ export default function CombinedReceiptModal({
                           {isSelected ? <CheckSquare className="h-5 w-5" /> : <Square className="h-5 w-5" />}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-black text-[#313030]">{o.orderId || o.orderNo || o.order_no}</span>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                              {o.category || o.orderCategory || 'Laundry'}
-                            </span>
-                          </div>
+                          <span className="block truncate text-xs font-black text-[#313030]">{o.orderId || o.orderNo || o.order_no}</span>
                           {o.isOtherCustomer && (
                             <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-800">
                               <Users className="h-3 w-3 shrink-0" />
                               <span className="truncate">Milik {o.customerName || 'pelanggan lain'}</span>
                             </span>
                           )}
-                          <span className="text-[10px] text-slate-400 block mt-0.5">
-                            {fmtNotaDate(o.rawDate || o.order_date || o.date)}
+                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                            <span>{fmtNotaDate(o.rawDate || o.order_date || o.date)}</span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-600">
+                              {o.category || o.orderCategory || 'Laundry'}
+                            </span>
                           </span>
                         </div>
                       </div>

@@ -45,7 +45,9 @@ export default function ImageLightbox({ src, alt = 'Gambar', title, onClose }) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[300] bg-[#313030]/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-[300] bg-[#313030]/85 backdrop-blur-sm flex items-center justify-center px-3 sm:px-6"
+      // iPhone PWA (status bar transparan): tombol Tutup jangan tertutup notch
+      style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
       onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="relative max-w-5xl w-full h-full flex flex-col items-center gap-2" data-zoom-viewer>
@@ -55,7 +57,7 @@ export default function ImageLightbox({ src, alt = 'Gambar', title, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 grid place-items-center shrink-0 cursor-pointer transition-colors"
+            className="w-11 h-11 rounded-xl bg-white/20 hover:bg-white/30 grid place-items-center shrink-0 cursor-pointer transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
