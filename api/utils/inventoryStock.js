@@ -6,6 +6,37 @@
 
 import { todayWibISO, toWibDateKey, getWibYearMonth } from './wib.js';
 
+import { myWaschenPool } from '../db/pool.js';
+
+/**
+ * Saklar BOM otomatis — diatur dari SuperApp (Manajemen Inventory), disimpan di
+ * mst_pos_setting key 'bom_auto_usage' ('1' = nyala). Baris tidak ada = MATI (sejak 2026-12-08).
+ * Mati = nota tidak mencatat "Pemakaian BOM", kolom Seharusnya/Selisih disembunyikan,
+ * dan log BOM lama (Usage + reference_type 'transaction') disembunyikan dari riwayat — data tidak dihapus.
+ */
+export const BOM_SETTING_KEY = 'bom_auto_usage';
+const BOM_CACHE_MS = 15000;
+let bomCache = { value: false, at: 0 };
+
+export async function isBomAutoEnabled(conn = myWaschenPool) {
+  if (Date.now() - bomCache.at < BOM_CACHE_MS) return bomCache.value;
+  try {
+    const [rows] = await conn.query(
+      'SELECT setting_value FROM mst_pos_setting WHERE setting_key = ? LIMIT 1',
+      [BOM_SETTING_KEY]
+    );
+    bomCache = { value: String(rows[0]?.setting_value ?? '0') === '1', at: Date.now() };
+  } catch (err) {
+    console.warn('isBomAutoEnabled:', err.message);
+    bomCache = { value: false, at: Date.now() };
+  }
+  return bomCache.value;
+}
+
+/** Kondisi SQL untuk menyembunyikan log BOM saat saklar mati (alias tabel log). */
+export const hideBomLogSql = (enabled, alias = 'l') =>
+  (enabled ? '' : ` AND NOT (${alias}.movement_type = 'Usage' AND ${alias}.reference_type = 'transaction')`);
+
 /**
  * Pastikan baris tr_inventory_stock ada untuk outlet+item.
  */
@@ -209,6 +240,7 @@ export async function consumeServiceBom(connection, {
   const oid = parseInt(outletId, 10);
   const multiplier = Math.max(0, parseFloat(lineQty) || 0);
 
+  if (!(await isBomAutoEnabled(connection))) return [];
   if (!sid || !oid || multiplier <= 0) return [];
 
   const [bomRows] = await connection.query(
@@ -267,6 +299,8 @@ export async function reverseServiceBomUsage(connection, {
   const oid = parseInt(outletId, 10);
   const tid = parseInt(transactionId, 10);
   const did = parseInt(detailId, 10);
+  // Saklar mati: log BOM lama dibiarkan apa adanya (disembunyikan, bukan dihapus/dipindah)
+  if (!(await isBomAutoEnabled(connection))) return 0;
   if (!oid || !tid || !did) return 0;
 
   const [tagged] = await connection.query(

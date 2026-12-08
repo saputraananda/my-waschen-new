@@ -16,6 +16,10 @@ function ownerLabel(value) {
   return String(value).split(',').map((part) => ROLE_LABEL[part.trim()] || part.trim()).join(', ');
 }
 
+/** Seharusnya/Selisih null = BOM otomatis sedang dimatikan → "–" */
+const fmtBom = (n) => (n == null ? '–' : fmtQty(n));
+const fmtSelisih = (n) => (n == null ? '–' : `${parseFloat(n) > 0 ? '+' : ''}${fmtQty(n)}`);
+
 function fmtQty(n) {
   const v = parseFloat(n);
   if (Number.isNaN(v)) return '0';
@@ -272,6 +276,9 @@ export default function StockDashboard({
   const [thRow, setThRow] = useState(null);
   const [aktualRow, setAktualRow] = useState(null);
 
+  // BOM otomatis mati → backend kirim Seharusnya/Selisih null → kolomnya disembunyikan
+  const showBom = (stockRows || []).some((r) => r.qty_seharusnya != null);
+
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return stockRows.filter((r) => {
@@ -420,10 +427,12 @@ export default function StockDashboard({
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Min</span>
                     <span className="text-xs font-bold">{fmtQty(r.min_stock)}</span>
                   </div>
+                  {showBom && (
                   <div className="bg-[#f8f8f8] rounded-xl py-2">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Seharusnya</span>
-                    <span className="text-xs font-bold text-slate-700">{fmtQty(r.qty_seharusnya)}</span>
+                    <span className="text-xs font-bold text-slate-700">{fmtBom(r.qty_seharusnya)}</span>
                   </div>
+                  )}
                   <div className="bg-[#f8f8f8] rounded-xl py-2">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">SO Outlet</span>
                     <AktualCell row={r} usageDate={usageDate} onOpen={setAktualRow} />
@@ -432,10 +441,12 @@ export default function StockDashboard({
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Sisa</span>
                     <span className={`text-xs font-black ${low ? 'text-amber-700' : 'text-[#5f1340]'}`}>{fmtQty(r.qty_sisa)}</span>
                   </div>
+                  {showBom && (
                   <div className="bg-[#f8f8f8] rounded-xl py-2">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Selisih</span>
-                    <span className={`text-xs font-black ${selisihClass}`}>{selisih > 0 ? '+' : ''}{fmtQty(selisih)}</span>
+                    <span className={`text-xs font-black ${selisihClass}`}>{fmtSelisih(r.qty_selisih)}</span>
                   </div>
+                  )}
                 </div>
               </div>
             );
@@ -450,18 +461,18 @@ export default function StockDashboard({
                 <th className="py-3 px-3">Satuan</th>
                 <th className="py-3 px-3 text-center">Stok SO Management</th>
                 <th className="py-3 px-3 text-center">Min</th>
-                <th className="py-3 px-3 text-center">Seharusnya</th>
+                {showBom && <th className="py-3 px-3 text-center">Seharusnya</th>}
                 <th className="py-3 px-3 text-center">SO Outlet</th>
                 <th className="py-3 px-3 text-center">Sisa</th>
-                <th className="py-3 px-3 text-center">Selisih</th>
+                {showBom && <th className="py-3 px-3 text-center">Selisih</th>}
                 <th className="py-3 px-3 text-center w-16">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e0e0e0]/70 font-semibold">
               {loading && filtered.length === 0 ? (
-                <tr><td colSpan={9} className="py-10 text-center text-slate-400">Memuat stok…</td></tr>
+                <tr><td colSpan={showBom ? 9 : 7} className="py-10 text-center text-slate-400">Memuat stok…</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={9} className="py-10 text-center text-slate-400">Tidak ada item</td></tr>
+                <tr><td colSpan={showBom ? 9 : 7} className="py-10 text-center text-slate-400">Tidak ada item</td></tr>
               ) : (
                 filtered.map((r) => {
                   const low = Number(r.is_low_stock) === 1;
@@ -491,16 +502,18 @@ export default function StockDashboard({
                         {fmtQty(r.qty_opening)}
                       </td>
                       <td className="py-3 px-3 text-center">{fmtQty(r.min_stock)}</td>
-                      <td className="py-3 px-3 text-center text-slate-700">{fmtQty(r.qty_seharusnya)}</td>
+                      {showBom && <td className="py-3 px-3 text-center text-slate-700">{fmtBom(r.qty_seharusnya)}</td>}
                       <td className="py-3 px-3 text-center">
                         <AktualCell row={r} usageDate={usageDate} onOpen={setAktualRow} />
                       </td>
                       <td className={`py-3 px-3 text-center font-black ${low ? 'text-amber-700' : 'text-[#5f1340]'}`}>
                         {fmtQty(r.qty_sisa)}
                       </td>
+                      {showBom && (
                       <td className={`py-3 px-3 text-center font-black ${selisihClass}`}>
-                        {selisih > 0 ? '+' : ''}{fmtQty(selisih)}
+                        {fmtSelisih(r.qty_selisih)}
                       </td>
+                      )}
                       <td className="py-3 px-3 text-center">
                         <button
                           type="button"

@@ -1,5 +1,5 @@
 import { myWaschenPool } from '../db/pool.js';
-import { applyStockMovement, ensureStockRow, recalcStockSisa } from '../utils/inventoryStock.js';
+import { applyStockMovement, ensureStockRow, recalcStockSisa, isBomAutoEnabled, hideBomLogSql } from '../utils/inventoryStock.js';
 import { todayWibISO, formatWibTime } from '../utils/wib.js';
 
 function todayYmd() {
@@ -219,6 +219,7 @@ export const listOutletStock = async (req, res) => {
 
     const outletId = parseInt(outlet_id, 10);
     const monthStart = `${usageDate.slice(0, 7)}-01`;
+    const BOM_AUTO_ENABLED = await isBomAutoEnabled();
 
     let sql = `
       SELECT
@@ -278,7 +279,8 @@ export const listOutletStock = async (req, res) => {
         INNER JOIN mst_service_inventory si ON si.item_id = s2.item_id AND si.is_active = 1
         INNER JOIN tr_transaction t ON t.outlet_id = s2.outlet_id
         INNER JOIN tr_transaction_detail td ON td.transaction_id = t.id AND td.service_id = si.service_id
-        WHERE s2.outlet_id = ?
+        -- Saklar BOM mati: subquery dikosongkan → Seharusnya/Selisih tampil "–"
+        WHERE s2.outlet_id = ?${BOM_AUTO_ENABLED ? '' : ' AND 0'}
           AND t.order_date >= COALESCE(s2.period_start, ?)
           AND t.order_date < DATE_ADD(?, INTERVAL 1 DAY)
         GROUP BY s2.id
@@ -319,12 +321,12 @@ export const listOutletStock = async (req, res) => {
       const qtyAktualPeriod = parseFloat(r.qty_aktual_period) || 0;
       const qtyAktualHari = parseFloat(r.qty_aktual_hari) || 0;
       const qtySisa = qtyOpening - qtyAktualPeriod;
-      const qtySelisih = qtyAktualPeriod - qtySeharusnya;
+      const qtySelisih = BOM_AUTO_ENABLED ? qtyAktualPeriod - qtySeharusnya : null;
       const isLowStock = qtySisa < (parseFloat(r.min_stock) || 0);
 
       return {
         ...r,
-        qty_seharusnya: qtySeharusnya,
+        qty_seharusnya: BOM_AUTO_ENABLED ? qtySeharusnya : null,
         qty_aktual: qtyAktualPeriod,
         qty_aktual_hari: qtyAktualHari,
         qty_sisa: qtySisa,
@@ -695,6 +697,7 @@ export const createStockMovement = async (req, res) => {
 export const listInventoryLogs = async (req, res) => {
   try {
     const { outlet_id, item_id, limit = 100 } = req.query;
+    const bomEnabled = await isBomAutoEnabled();
     let sql = `
       SELECT
         l.*,
@@ -706,7 +709,7 @@ export const listInventoryLogs = async (req, res) => {
       INNER JOIN mst_inventory_item i ON i.id = l.item_id
       LEFT JOIN mst_unit u ON u.id = i.unit_id
       LEFT JOIN mst_outlet o ON o.id = l.outlet_id
-      WHERE 1=1
+      WHERE 1=1${hideBomLogSql(bomEnabled, 'l')}
     `;
     const params = [];
 
