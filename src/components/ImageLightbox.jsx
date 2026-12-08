@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageOff, X } from 'lucide-react';
+import { ZoomStage } from './ImageZoom.jsx';
 
 /**
  * Pengganti <a target="_blank"> untuk bukti/lampiran: gambar → lightbox, PDF → tab baru
@@ -47,7 +48,7 @@ export default function ImageLightbox({ src, alt = 'Gambar', title, onClose }) {
       className="fixed inset-0 z-[300] bg-[#313030]/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
       onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="relative max-w-5xl w-full max-h-full flex flex-col items-center gap-2">
+      <div className="relative max-w-5xl w-full h-full flex flex-col items-center gap-2" data-zoom-viewer>
         <div className="w-full flex items-center justify-between gap-3 text-white">
           <span className="text-sm font-black truncate">{title || alt}</span>
           <button
@@ -66,12 +67,8 @@ export default function ImageLightbox({ src, alt = 'Gambar', title, onClose }) {
             <p className="text-xs font-medium text-slate-400">File bukti tidak ditemukan di server.</p>
           </div>
         ) : (
-          <img
-            src={src}
-            alt={alt}
-            onError={() => setFailed(true)}
-            className="max-w-full max-h-[82vh] object-contain rounded-2xl bg-white shadow-2xl"
-          />
+          // Bisa di-zoom: roda mouse / pinch / klik ganda / tombol + −
+          <ZoomStage src={src} alt={alt} onError={() => setFailed(true)} />
         )}
       </div>
     </div>,

@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import ScrollToTop from './components/ScrollToTop.jsx';
 import OutletPickGate from './components/OutletPickGate.jsx';
+import ImageZoomRoot from './components/ImageZoom.jsx';
 import NetworkStatusModal from './components/NetworkStatusModal.jsx';
 import PageLoadBoundary, { PageLoading } from './components/PageLoadBoundary.jsx';
 import { ShiftProvider } from './context/ShiftContext.jsx';
@@ -120,6 +121,7 @@ function App() {
               </PageLoadBoundary>
             </ShiftProvider>
             </OutletPickGate>
+            <ImageZoomRoot />
           </ThermalPrinterProvider>
         </PWAProvider>
       </AppDialogProvider>
