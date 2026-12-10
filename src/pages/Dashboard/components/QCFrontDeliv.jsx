@@ -284,6 +284,26 @@ function QcSheet({ target, onClose, onSaved }) {
     return () => { cancelled = true; };
   }, [needBags]);
 
+  // QC Frontliner ulang (item dikembalikan ke Antrean): isi otomatis rincian Frontliner sebelumnya
+  const [rincianPrefilled, setRincianPrefilled] = useState(false);
+  useEffect(() => {
+    if (!needBags || !item?.id) return undefined;
+    let cancelled = false;
+    axios.get(`/api/qc/item-rincian/${item.id}`, authCfg())
+      .then((res) => {
+        const prev = Array.isArray(res.data?.data) ? res.data.data : [];
+        if (cancelled || !prev.length) return;
+        setBags(prev.map((b) => ({
+          qty: Number(b.qty_pcs) > 0 ? String(b.qty_pcs) : '',
+          kg: Object.fromEntries(b.items.filter((k) => k.item_kg_id).map((k) => [k.item_kg_id, String(k.qty_pcs)])),
+          others: b.items.filter((k) => !k.item_kg_id).map((k) => ({ name: k.item_name || '', qty: String(k.qty_pcs) }))
+        })));
+        setRincianPrefilled(true);
+      })
+      .catch(() => { /* tanpa rincian lama: form kosong seperti biasa */ });
+    return () => { cancelled = true; };
+  }, [needBags, item?.id]);
+
   const addPhoto = async (file, { alreadyStamped = false } = {}) => {
     if (!file || photos.length >= MAX_PHOTOS) return;
     setBusy(true);
@@ -411,6 +431,11 @@ function QcSheet({ target, onClose, onSaved }) {
               <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
                 Opsional — jumlah plastik & rincian jenis pakaian boleh dikosongkan (dihitung Tim Cuci).
               </p>
+              {rincianPrefilled && (
+                <p className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5 leading-snug mb-2">
+                  Rincian QC Frontliner sebelumnya sudah dimuat — cek & ubah bila perlu.
+                </p>
+              )}
               <div className="flex flex-col gap-2">
                 {bags.map((b, i) => {
                   const patchBag = (fn) => setBags((prev) => prev.map((row, idx) => (idx === i ? fn(row) : row)));

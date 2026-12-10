@@ -470,6 +470,55 @@ export const getQcItemPhotos = async (req, res) => {
   }
 };
 
+/**
+ * GET /api/qc/item-rincian/:detailId — rincian Frontliner terakhir (jumlah per plastik + jenis pakaian)
+ * untuk mengisi ulang form QC Frontliner bila item dikembalikan ke Antrean (QC ulang).
+ */
+export const getQcItemRincian = async (req, res) => {
+  try {
+    if (!hasValidToken(req)) {
+      return res.status(401).json({ success: false, message: 'Sesi tidak valid, silakan login ulang' });
+    }
+    const detailId = Number(req.params.detailId);
+    if (!detailId) return res.status(422).json({ success: false, message: 'Item tidak valid' });
+    res.json({ success: true, data: await loadFrontlinerRincian(myWaschenPool, detailId) });
+  } catch (error) {
+    console.error('getQcItemRincian:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat rincian sebelumnya' });
+  }
+};
+
+/** Versi Frontliner terbaru (bag & rincian bisa di progress berbeda) → [{ bag_no, qty_pcs, items: [...] }]. */
+async function loadFrontlinerRincian(db, detailId) {
+  const [bagRows] = await db.query(
+    `SELECT b.progress_id, b.bag_no, b.qty_pcs FROM tr_item_bag_detail b
+     JOIN tr_item_progress p ON p.id = b.progress_id AND p.stage = 'frontliner'
+     WHERE b.transaction_detail_id = ? ORDER BY b.progress_id, b.bag_no`,
+    [detailId]
+  );
+  const [kgRows] = await db.query(
+    `SELECT k.progress_id, k.bag_no, k.item_kg_id, k.item_name, k.qty_pcs FROM tr_item_kg_detail k
+     JOIN tr_item_progress p ON p.id = k.progress_id AND p.stage = 'frontliner'
+     WHERE k.transaction_detail_id = ? ORDER BY k.progress_id, k.bag_no, k.id`,
+    [detailId]
+  );
+  const latest = (rows) => {
+    const pid = rows.reduce((m, r) => Math.max(m, Number(r.progress_id)), 0);
+    return rows.filter((r) => Number(r.progress_id) === pid);
+  };
+  const bags = new Map();
+  const bagOf = (no) => {
+    const n = Number(no) || 1;
+    if (!bags.has(n)) bags.set(n, { bag_no: n, qty_pcs: 0, items: [] });
+    return bags.get(n);
+  };
+  for (const b of latest(bagRows)) bagOf(b.bag_no).qty_pcs = Number(b.qty_pcs) || 0;
+  for (const k of latest(kgRows)) {
+    bagOf(k.bag_no).items.push({ item_kg_id: k.item_kg_id || null, item_name: k.item_name, qty_pcs: Number(k.qty_pcs) || 0 });
+  }
+  return [...bags.values()].sort((a, b) => a.bag_no - b.bag_no);
+}
+
 export const submitPosQc = async (req, res) => {
   try {
     const actor = await resolveActor(req);
