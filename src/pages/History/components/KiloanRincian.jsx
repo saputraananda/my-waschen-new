@@ -114,13 +114,23 @@ export function KiloanRincian({ bagHistory = [], kgItems = [] }) {
 export function KgCheckList({ checks }) {
   if (!checks?.length) return null;
   const wrong = checks.filter((c) => !c.is_match);
+  // Ringkasan jelas: jumlah JENIS pakaian vs total PCS (bukan "5 ✓" yang terbaca seperti pcs)
+  const expectedPcs = checks.reduce((s, c) => s + (Number(c.expected_qty) || 0), 0);
+  const actualPcs = checks.reduce((s, c) => s + (Number(c.is_match ? c.expected_qty : c.actual_qty) || 0), 0);
   return (
     <details className="group mt-1.5 overflow-hidden rounded-lg border border-slate-200 bg-white" open={wrong.length > 0}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-bold text-slate-700">
         <span>Ceklis jenis pakaian</span>
-        <span className="flex items-center gap-1.5 tabular-nums">
-          <span className="text-emerald-600">{checks.length - wrong.length} ✓</span>
-          {wrong.length > 0 && <span className="text-red-600">{wrong.length} ✗</span>}
+        <span className="flex flex-wrap items-center justify-end gap-1.5 tabular-nums">
+          {wrong.length === 0 ? (
+            <span className="text-emerald-600">✓ Semua sesuai · {checks.length} jenis · {expectedPcs} pcs</span>
+          ) : (
+            <>
+              <span className="text-emerald-600">{checks.length - wrong.length} jenis ✓</span>
+              <span className="text-red-600">{wrong.length} jenis ✗</span>
+              <span className="text-red-700">· ditemukan {actualPcs} dari {expectedPcs} pcs</span>
+            </>
+          )}
           <ChevronDown className="h-3.5 w-3.5 text-slate-400 transition-transform group-open:rotate-180" />
         </span>
       </summary>
