@@ -22,7 +22,8 @@ import {
   deleteItemPhoto,
   ensureDigitalNotaAccess,
   getTransactionMemberInfo,
-  decideCleanoxHold
+  decideCleanoxHold,
+  transferItemToCleanox
 } from '../controllers/transaction.controller.js';
 import { uploadPaymentReceipt, uploadItemPhotoFile,uploadDeleteRequestAttachment, uploadRefundRequestAttachment, verifyUploadContents } from '../middleware/upload.js';
 import { requirePosAuth } from '../middleware/requireAuth.js';
@@ -47,6 +48,7 @@ router.patch('/:id/complete-items', requirePosAuth, completeTransactionItems);
 router.patch('/:id/items/:itemId/status', updateItemWorkStatus);
 router.put('/:id/items/:itemId/status', updateItemWorkStatus);
 router.patch('/:id/cleanox-items/:cleanoxId/decision', requirePosAuth, decideCleanoxHold);
+router.patch('/:id/items/:itemId/transfer-cleanox', requirePosAuth, transferItemToCleanox);
 router.patch('/:id/fulfillment', updateFulfillment);
 router.put('/:id/fulfillment', updateFulfillment);
 router.patch('/:id/status', updateWorkStatus);

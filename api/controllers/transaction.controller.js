@@ -3018,3 +3018,106 @@ export const decideCleanoxHold = async (req, res) => {
     connection.release();
   }
 };
+
+/**
+ * PATCH /api/transactions/:id/items/:itemId/transfer-cleanox
+ * Alihkan satu item yang belum ditandai Cleanox (kasir lupa centang / rencana berubah)
+ * ke antrean Cleanox By Waschen. Sama dengan menyalakan saklar Cleanox saat Order Baru:
+ * is_cleanox = 1 + baris tr_cleanox_by_waschen per barang fisik (received_at = waktu nota dibuat).
+ * Status pengerjaan item tidak diubah. Body: { cashierEmployeeId? (PIN perangkat bersama) }
+ */
+const CLEANOX_TRANSFER_BLOCKED_STATUS = new Set(['Siap Diambil', 'Siap Diantar', 'Sedang Diantar', 'Selesai', 'Dibatalkan']);
+
+export const transferItemToCleanox = async (req, res) => {
+  const connection = await myWaschenPool.getConnection();
+  try {
+    const { id, itemId } = req.params;
+    const { cashierEmployeeId } = req.body || {};
+
+    await connection.beginTransaction();
+    const actorId = await resolveValidCashier(connection, req, cashierEmployeeId);
+    if (!actorId) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, message: 'Karyawan tidak terdaftar. Verifikasi ulang PIN frontliner.' });
+    }
+
+    const [rows] = await connection.query(
+      `SELECT d.id, d.service_name, d.qty, d.unit, d.subtotal, d.is_cleanox, d.is_production, d.item_work_status,
+              t.id AS transaction_id, t.order_no, t.outlet_id, t.created_at, t.customer_id,
+              t.is_delete_requested, t.delete_approval_status
+       FROM tr_transaction_detail d
+       JOIN tr_transaction t ON t.id = d.transaction_id
+       WHERE d.id = ? AND (t.id = ? OR t.order_no = ?)
+       LIMIT 1 FOR UPDATE`,
+      [itemId, id, id]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, message: 'Item tidak ditemukan di nota ini' });
+    }
+    const row = rows[0];
+    const reject = async (status, message) => {
+      await connection.rollback();
+      return res.status(status).json({ success: false, message });
+    };
+    if (Number(row.delete_approval_status) === 1 || Number(row.is_delete_requested) === 1) {
+      return reject(409, 'Nota sedang diajukan hapus / sudah dihapus');
+    }
+    if (Number(row.is_cleanox) === 1) return reject(409, 'Item ini sudah Cleanox');
+    if (Number(row.is_production ?? 1) === 0) return reject(409, 'Biaya tambahan tidak bisa dialihkan ke Cleanox');
+    if (CLEANOX_TRANSFER_BLOCKED_STATUS.has(row.item_work_status)) {
+      return reject(409, `Item sudah ${row.item_work_status}, tidak bisa dialihkan ke Cleanox`);
+    }
+    const [[existing]] = await connection.query(
+      'SELECT COUNT(*) AS n FROM tr_cleanox_by_waschen WHERE transaction_detail_id = ?',
+      [row.id]
+    );
+    if (Number(existing?.n) > 0) return reject(409, 'Item ini sudah ada di antrean Cleanox');
+
+    const [[customer]] = await connection.query(
+      'SELECT id, name, phone, COALESCE(full_address, address) AS address FROM mst_customer WHERE id = ? LIMIT 1',
+      [row.customer_id]
+    );
+    const [[outlet]] = await connection.query('SELECT name FROM mst_outlet WHERE id = ?', [row.outlet_id]);
+
+    await connection.query('UPDATE tr_transaction_detail SET is_cleanox = 1 WHERE id = ?', [row.id]);
+    const count = await insertCleanoxItemsForDetail(connection, {
+      transactionId: row.transaction_id,
+      detailId: row.id,
+      orderNo: row.order_no,
+      outletId: row.outlet_id,
+      outletName: outlet?.name || null,
+      customer: customer || { id: row.customer_id },
+      serviceName: row.service_name,
+      unit: row.unit,
+      qty: row.qty,
+      subtotal: row.subtotal,
+      receivedAt: row.created_at
+    });
+    if (!count) return reject(500, 'Antrean Cleanox belum tersedia di server');
+
+    await connection.query(
+      'INSERT INTO tr_transaction_status_log (transaction_id, status, employee_id, notes) VALUES (?, ?, ?, ?)',
+      [row.transaction_id, row.item_work_status || 'Antrean', actorId, `Item ${row.service_name} dialihkan ke Cleanox By Waschen`]
+    );
+    await connection.commit();
+
+    emitDashboardRefresh('transaction:updated', {
+      outletId: row.outlet_id,
+      orderNo: row.order_no,
+      transactionId: row.transaction_id
+    });
+    const items = await getCleanoxItemsByTransaction(myWaschenPool, row.transaction_id);
+    return res.status(200).json({
+      success: true,
+      message: `${row.service_name} dialihkan ke Cleanox By Waschen`,
+      data: { cleanoxItems: items }
+    });
+  } catch (error) {
+    try { await connection.rollback(); } catch { /* sudah selesai */ }
+    console.error('Error transferItemToCleanox:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengalihkan item ke Cleanox' });
+  } finally {
+    connection.release();
+  }
+};

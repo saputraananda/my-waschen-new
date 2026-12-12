@@ -47,7 +47,8 @@ import {
   Trash2,
   Loader2,
   Clock,
-  FileText
+  FileText,
+  Sparkles
 } from 'lucide-react';
 import {
   sendCustomerNotaWhatsAppFromOrder,
@@ -55,6 +56,9 @@ import {
 } from '../../../utils/customerNotaWhatsApp.js';
 
 // Tombol aksi header nota: ukuran sentuh 44px, ikon dalam chip, efek hover/tekan.
+// Sama dengan backend transferItemToCleanox: item yang sudah siap/selesai tidak bisa dialihkan ke Cleanox
+const CLEANOX_TRANSFER_BLOCKED = new Set(['Siap Diambil', 'Siap Diantar', 'Sedang Diantar', 'Selesai', 'Dibatalkan']);
+
 const ACTION_BTN =
   'group w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-black inline-flex items-center justify-center sm:justify-start gap-2 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-none';
 const ACTION_ICON =
@@ -81,6 +85,9 @@ export default function DetailTransaction() {
   const [order, setOrder] = useState(null);
   const [items, setItems] = useState([]);
   const [cleanoxItems, setCleanoxItems] = useState([]);
+  // Alihkan item ke Cleanox (lupa centang / rencana berubah): item yang dipilih → PIN → antrean Cleanox
+  const [cleanoxTransferItem, setCleanoxTransferItem] = useState(null);
+  const [cleanoxTransferringId, setCleanoxTransferringId] = useState(null);
   // Riwayat pembayaran nota (DP, cicilan, pelunasan) untuk kartu Kasir / Pelunasan
   const [payHistory, setPayHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -228,6 +235,25 @@ export default function DetailTransaction() {
     ...itemExtrasFromRow(it),
     fulfillmentType: it.fulfillment_type || (orderIsDelivery ? 'Delivery_Kurir' : 'Ambil_Di_Outlet')
   }));
+
+  const handleTransferToCleanox = async (employeeId) => {
+    const it = cleanoxTransferItem;
+    setCleanoxTransferItem(null);
+    if (!it || !order?.dbId) return;
+    setCleanoxTransferringId(it.id);
+    try {
+      const res = await axios.patch(`/api/transactions/${order.dbId}/items/${it.id}/transfer-cleanox`, {
+        cashierEmployeeId: employeeId
+      });
+      setCleanoxItems(res.data?.data?.cleanoxItems || []);
+      setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, isCleanox: true } : x)));
+      showToast('Dialihkan ke Cleanox', res.data?.message || 'Item masuk antrean Cleanox By Waschen', 'success');
+    } catch (err) {
+      showToast('Gagal', err.response?.data?.message || 'Gagal mengalihkan item ke Cleanox', 'error');
+    } finally {
+      setCleanoxTransferringId(null);
+    }
+  };
 
   const fetchDetail = useCallback(async () => {
     if (!orderNo) return;
@@ -1442,6 +1468,26 @@ export default function DetailTransaction() {
                             <p className="mt-3 px-1 text-[11px] font-semibold text-slate-400">{noteText}</p>
                           )}
 
+                          {/* Alihkan ke Cleanox: item produksi yang belum Cleanox & belum siap diambil */}
+                          {!it.isCleanox && it.isProduction && !viewOnly && !CLEANOX_TRANSFER_BLOCKED.has(it.status) && (
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 border border-sky-200 rounded-2xl px-3.5 py-2.5">
+                              <span className="text-[11px] font-semibold text-sky-900 min-w-0">
+                                Harusnya dikerjakan tim Cleanox? Alihkan item ini ke antrean Cleanox By Waschen.
+                              </span>
+                              <button
+                                type="button"
+                                disabled={cleanoxTransferringId === it.id}
+                                onClick={() => setCleanoxTransferItem(it)}
+                                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black disabled:opacity-60 cursor-pointer"
+                              >
+                                {cleanoxTransferringId === it.id
+                                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  : <Sparkles className="h-3.5 w-3.5" />}
+                                Transfer ke Cleanox
+                              </button>
+                            </div>
+                          )}
+
                           {/* Outlet pengerja (Distribusi Drop Point): siapa & kapan mendistribusikan */}
                           <ProductionOutletNote it={it} notaOutletName={order.branch} />
 
@@ -1730,6 +1776,17 @@ export default function DetailTransaction() {
         </div>
       )}
 
+      {cleanoxTransferItem && (
+        <PinVerifyModal
+          outletId={activeOutletId || order?.outletId}
+          mode="pin"
+          title="Transfer ke Cleanox"
+          description={`${cleanoxTransferItem.serviceName} (${cleanoxTransferItem.qtyDisplay}) akan masuk antrean Cleanox By Waschen. Masukkan PIN frontliner.`}
+          submitLabel="Transfer ke Cleanox"
+          onCancel={() => setCleanoxTransferItem(null)}
+          onVerified={({ employeeId }) => handleTransferToCleanox(employeeId)}
+        />
+      )}
       {showPayPinModal && (
         <PinVerifyModal
           outletId={activeOutletId || order?.outletId}
