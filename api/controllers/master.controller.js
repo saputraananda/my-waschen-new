@@ -1,6 +1,6 @@
 import { myWaschenPool, mainPool } from '../db/pool.js';
 import { getWibYearMonth } from '../utils/wib.js';
-import { isBackdatePaymentEnabled } from '../utils/backdatePayment.js';
+import { getBackdateSetting, isBackdateAllowedFor } from '../utils/backdatePayment.js';
 
 const activeOrder = 'ORDER BY id ASC';
 
@@ -206,11 +206,17 @@ export const getPaymentMethods = async (req, res) => {
   }
 };
 
-/** GET /api/masters/payment-settings — setelan pembayaran POS dari Super App */
+/** GET /api/masters/payment-settings?outlet_id= — setelan pembayaran POS dari Super App */
 export const getPaymentSettings = async (req, res) => {
   try {
-    const allowBackdatePayment = await isBackdatePaymentEnabled();
-    return res.status(200).json({ success: true, data: { allowBackdatePayment } });
+    // outlet_id = outlet aktif kasir; tanpa outlet_id cukup saklar utama
+    const setting = await getBackdateSetting();
+    const outletId = parseInt(req.query.outlet_id, 10) || null;
+    const allowBackdatePayment = isBackdateAllowedFor(setting, outletId);
+    return res.status(200).json({
+      success: true,
+      data: { allowBackdatePayment, backdateOutletIds: setting.enabled ? setting.outletIds : [] }
+    });
   } catch (error) {
     console.error('Error fetching payment settings:', error);
     return res.status(500).json({ success: false, message: 'Gagal mengambil setelan pembayaran', error: error.message });

@@ -14,7 +14,8 @@ export function useBackdateSetting(active = true) {
   useEffect(() => {
     if (!active) return undefined;
     let cancelled = false;
-    axios.get('/api/masters/payment-settings')
+    // Backdate bisa dibatasi per outlet (Super App) → kirim outlet aktif kasir
+    axios.get('/api/masters/payment-settings', { params: { outlet_id: localStorage.getItem('activeOutletId') || undefined } })
       .then((res) => { if (!cancelled) setEnabled(Boolean(res.data?.data?.allowBackdatePayment)); })
       .catch(() => { if (!cancelled) setEnabled(false); });
     return () => { cancelled = true; };

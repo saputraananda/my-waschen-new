@@ -13,16 +13,40 @@ import { myWaschenPool } from '../db/pool.js';
  */
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
-/** true bila admin mengizinkan bayar backdate. Tabel belum ada = nonaktif. */
-export const isBackdatePaymentEnabled = async (db = myWaschenPool) => {
+/**
+ * Setelan backdate: { enabled, outletIds } — outletIds null = semua outlet, array = hanya outlet itu
+ * (keputusan user 2026-12-16, diatur di Super App). Tabel belum ada = nonaktif.
+ */
+export const getBackdateSetting = async (db = myWaschenPool) => {
+  let rows;
   try {
-    const [rows] = await db.query('SELECT is_active FROM mst_payment_backdate WHERE id = 1 LIMIT 1');
-    return Number(rows[0]?.is_active) === 1;
+    [rows] = await db.query('SELECT is_active, outlet_ids FROM mst_payment_backdate WHERE id = 1 LIMIT 1');
   } catch (err) {
-    if (err?.code === 'ER_NO_SUCH_TABLE') return false;
-    throw err;
+    if (err?.code === 'ER_NO_SUCH_TABLE') return { enabled: false, outletIds: null };
+    // Kolom outlet_ids belum dibuat (Super App belum deploy) = berlaku semua outlet
+    if (err?.code === 'ER_BAD_FIELD_ERROR') {
+      [rows] = await db.query('SELECT is_active FROM mst_payment_backdate WHERE id = 1 LIMIT 1');
+    } else throw err;
   }
+  const enabled = Number(rows[0]?.is_active) === 1;
+  let outletIds = null;
+  try {
+    const arr = rows[0]?.outlet_ids ? JSON.parse(rows[0].outlet_ids) : null;
+    if (Array.isArray(arr)) outletIds = arr.map(Number).filter((n) => n > 0);
+  } catch (_) { outletIds = null; }
+  return { enabled, outletIds };
 };
+
+/** true bila backdate boleh untuk outlet ini (outletId kosong = cukup cek saklar utama). */
+export const isBackdateAllowedFor = (setting, outletId) => {
+  if (!setting?.enabled) return false;
+  if (!setting.outletIds || !outletId) return true;
+  return setting.outletIds.includes(Number(outletId));
+};
+
+/** true bila admin mengizinkan bayar backdate (untuk outlet tertentu bila diberikan). */
+export const isBackdatePaymentEnabled = async (db = myWaschenPool, outletId = null) =>
+  isBackdateAllowedFor(await getBackdateSetting(db), outletId);
 
 /**
  * Validasi tanggal bayar dari client.
@@ -39,17 +63,24 @@ export const resolvePaidAt = async (connection, { paidDate, transactionIds = [],
   if (raw > today) return { error: 'Tanggal bayar tidak boleh di masa depan' };
   if (raw === today) return { sql: 'NOW()', params: [], backdated: false };
 
-  if (!(await isBackdatePaymentEnabled(connection))) {
+  const setting = await getBackdateSetting(connection);
+  if (!setting.enabled) {
     return { error: 'Bayar backdate sedang tidak diizinkan admin. Muat ulang halaman lalu coba lagi.' };
   }
 
   if (transactionIds.length) {
     const marks = transactionIds.map(() => '?').join(',');
     const [rows] = await connection.query(
-      `SELECT order_no, DATE_FORMAT(order_date, '%Y-%m-%d') AS order_day
-       FROM tr_transaction WHERE id IN (${marks})`,
+      `SELECT t.order_no, t.outlet_id, o.name AS outlet_name, DATE_FORMAT(t.order_date, '%Y-%m-%d') AS order_day
+       FROM tr_transaction t LEFT JOIN mst_outlet o ON o.id = t.outlet_id
+       WHERE t.id IN (${marks})`,
       transactionIds
     );
+    // Hanya outlet yang diizinkan admin (dilihat dari outlet pemilik nota)
+    const blocked = rows.find((r) => !isBackdateAllowedFor(setting, r.outlet_id));
+    if (blocked) {
+      return { error: `Bayar backdate tidak diizinkan untuk outlet ${blocked.outlet_name || `#${blocked.outlet_id}`} (nota ${blocked.order_no}). Pakai tanggal hari ini.` };
+    }
     const tooEarly = rows.find((r) => r.order_day && raw < r.order_day);
     if (tooEarly) {
       return { error: `Tanggal bayar tidak boleh sebelum tanggal nota ${tooEarly.order_no} (${tooEarly.order_day})` };
