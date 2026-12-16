@@ -133,55 +133,19 @@ export async function getRevenueSplit({ outletId, from, to = null }, conn = myWa
     else nonTunai += amount;
   }
   const nonRev = await getNonRevenueSplit({ outletId, from, to: until }, conn);
-  const adj = await getBackdateCashAdjust({ outletId, from, to: until }, conn);
   return {
     tunai,
     nonTunai,
     total: tunai + nonTunai,
-    // Uang tunai fisik yang diterima (laci / setoran) di rentang ini — beda dari revenue tunai hanya
-    // bila ada pelunasan tunai backdate (revenue ke tanggal bayar, uang ke shift saat diinput).
-    cashTunai: tunai + adj.cashIn - adj.cashOut,
-    backdateCashIn: adj.cashIn,
-    backdateCashOut: adj.cashOut,
+    // Uang tunai yang disetor = revenue tunai. Keputusan user 2026-12-16: tunai backdate ikut TANGGAL BAYAR juga untuk setoran (uang tunai disetor = revenue tunai rentang shift).
+    cashTunai: tunai,
+    backdateCashIn: 0,
+    backdateCashOut: 0,
     notaCount: num(cnt?.n),
     byMethod,
     nonRevenue: nonRev.total,
     nonRevenueByMethod: nonRev.byMethod
   };
-}
-
-/**
- * Waktu uang benar-benar diterima/diinput. Pelunasan backdate: created_at = tanggal bayar (revenue),
- * waktu input asli ada di catatan "[Backdate: dibayar YYYY-MM-DD, diinput YYYY-MM-DD HH:MM(:SS)]".
- */
-export const RECEIVED_AT_SQL = (a = 'pl') => `(CASE WHEN ${a}.notes LIKE '%[Backdate:%diinput %' THEN COALESCE(
-    STR_TO_DATE(SUBSTRING(${a}.notes, LOCATE('diinput ', ${a}.notes) + 8, 19), '%Y-%m-%d %H:%i:%s'),
-    STR_TO_DATE(SUBSTRING(${a}.notes, LOCATE('diinput ', ${a}.notes) + 8, 16), '%Y-%m-%d %H:%i')
-  ) ELSE ${a}.created_at END)`;
-
-/**
- * Pelunasan TUNAI backdate (keputusan user 2026-12-08): revenue ikut tanggal bayar, tetapi uangnya
- * tetap kas laci & wajib setor di shift saat diinput.
- * cashIn  = tunai backdate yang DIINPUT di rentang ini tapi revenue-nya di tanggal lain.
- * cashOut = tunai backdate yang revenue-nya di rentang ini tapi diinput di luar rentang.
- */
-export async function getBackdateCashAdjust({ outletId, from, to = null }, conn = myWaschenPool) {
-  const until = to || '9999-12-31 23:59:59';
-  const [[row]] = await conn.query(
-    `SELECT
-       COALESCE(SUM(CASE WHEN x.recv BETWEEN ? AND ? AND NOT (x.created_at BETWEEN ? AND ?) THEN x.amount END), 0) AS cash_in,
-       COALESCE(SUM(CASE WHEN x.created_at BETWEEN ? AND ? AND NOT (x.recv BETWEEN ? AND ?) THEN x.amount END), 0) AS cash_out
-     FROM (
-       SELECT pl.amount, pl.created_at, ${RECEIVED_AT_SQL('pl')} AS recv
-       FROM tr_payment_log pl
-       JOIN tr_transaction t ON t.id = pl.transaction_id
-       WHERE pl.notes LIKE '%[Backdate:%' AND pl.log_type IN ${REVENUE_LOG_TYPES} AND pl.amount > 0
-         AND ${TUNAI_SQL('pl.payment_method')}
-         AND t.outlet_id = ? AND t.is_delete_requested = 0
-     ) x`,
-    [from, until, from, until, from, until, from, until, outletId]
-  );
-  return { cashIn: num(row?.cash_in), cashOut: num(row?.cash_out) };
 }
 
 /**
@@ -233,4 +197,69 @@ export async function getShiftPaymentFrom(shift, conn = myWaschenPool) {
 export async function getShiftRevenue(shift, conn = myWaschenPool) {
   const from = await getShiftPaymentFrom(shift, conn);
   return getRevenueSplit({ outletId: shift.outlet_id, from, to: shift.closed_at || null }, conn);
+}
+
+const toMs = (v) => {
+  if (v == null) return null;
+  const ms = v instanceof Date ? v.getTime() : Date.parse(String(v).replace(' ', 'T') + '+07:00');
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/**
+ * Uang tunai fisik (cashTunai) banyak shift sekaligus — hasil sama dengan
+ * getShiftRevenue(shift).cashTunai, tapi cukup 2 query untuk semua shift (bukan 5 query per shift).
+ * shifts: [{ id, outlet_id, opened_at, closed_at }]. Return Map(shift.id → cashTunai).
+ */
+export async function getShiftsCashTunai(shifts, conn = myWaschenPool) {
+  const list = (shifts || []).filter((s) => s && s.outlet_id && s.opened_at);
+  const result = new Map();
+  if (!list.length) return result;
+  const outletIds = [...new Set(list.map((s) => Number(s.outlet_id)))];
+
+  // 1) Awal rentang tiap shift = closing sebelumnya di outlet yang sama (+1 detik), fallback opened_at
+  const [closings] = await conn.query(
+    `SELECT id, outlet_id, closed_at FROM tr_cashier_shift
+     WHERE outlet_id IN (?) AND status = 'Closed' AND closed_at IS NOT NULL`,
+    [outletIds]
+  );
+  const closedByOutlet = new Map();
+  for (const c of closings) {
+    const k = Number(c.outlet_id);
+    if (!closedByOutlet.has(k)) closedByOutlet.set(k, []);
+    closedByOutlet.get(k).push({ id: Number(c.id), at: toMs(c.closed_at) });
+  }
+  const FAR = Number.MAX_SAFE_INTEGER;
+  const ranges = list.map((s) => {
+    const opened = toMs(s.opened_at);
+    let prev = null;
+    for (const c of closedByOutlet.get(Number(s.outlet_id)) || []) {
+      if (c.id !== Number(s.id) && c.at != null && c.at <= opened && (prev == null || c.at > prev)) prev = c.at;
+    }
+    return { s, from: prev != null ? prev + 1000 : opened, to: s.closed_at ? toMs(s.closed_at) : FAR };
+  });
+  const minFrom = Math.min(...ranges.map((r) => r.from));
+  const maxTo = Math.max(...ranges.map((r) => r.to));
+  const fmt = (ms) => new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  const fromStr = fmt(minFrom);
+  const toStr = maxTo === FAR ? '9999-12-31 23:59:59' : fmt(maxTo);
+
+  // 2) Pembayaran revenue TUNAI semua outlet terkait di rentang gabungan (definisi = REVENUE_PAYMENTS_SQL)
+  const [payRows] = await conn.query(
+    `SELECT t.outlet_id, rp.amount, rp.paid_at
+     FROM (${REVENUE_PAYMENTS_SQL}) rp
+     JOIN tr_transaction t ON t.id = rp.transaction_id
+     WHERE t.outlet_id IN (?) AND t.is_delete_requested = 0 AND ${TUNAI_SQL('rp.method')}`,
+    [...revenuePaymentParams(fromStr, toStr), outletIds]
+  );
+
+  const pays = payRows.map((p) => ({ o: Number(p.outlet_id), a: num(p.amount), at: toMs(p.paid_at) }));
+
+  for (const { s, from, to } of ranges) {
+    const o = Number(s.outlet_id);
+    const inR = (ms) => ms != null && ms >= from && ms <= to;
+    let tunai = 0;
+    for (const p of pays) if (p.o === o && inR(p.at)) tunai += p.a;
+    result.set(Number(s.id), tunai);
+  }
+  return result;
 }

@@ -8,8 +8,8 @@ import { myWaschenPool } from '../db/pool.js';
  * 2026-12-08): revenue & Daily Report mengikuti tanggal bayar, bukan tanggal input. Jamnya dijepit ke
  * dalam shift outlet di tanggal itu (bila ada) supaya masuk Daily Report shift hari tersebut.
  * Waktu input asli tetap tercatat di catatan log ("diinput ...").
- * Tunai boleh backdate: revenue ke tanggal bayar, tetapi uangnya tetap kas laci & setoran shift saat
- * diinput (utils/revenue.js getBackdateCashAdjust membaca waktu input dari catatan).
+ * Tunai boleh backdate: revenue DAN setoran tunai ikut tanggal bayar (keputusan user 2026-12-16;
+ * sebelumnya uangnya ikut shift saat diinput). Waktu input asli tetap dicatat di catatan log.
  */
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 

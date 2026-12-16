@@ -9,7 +9,7 @@ import {
 } from '../middleware/upload.js';
 import { getEmployeeNames, formatEmployeeLabel } from '../utils/employeeNames.js';
 import { todayWibISO, toWibDateKey } from '../utils/wib.js';
-import { getShiftRevenue } from '../utils/revenue.js';
+import { getShiftsCashTunai } from '../utils/revenue.js';
 
 /**
  * Yang disetor = uang TUNAI saja (non tunai sudah masuk rekening).
@@ -23,20 +23,22 @@ const parseReportTunai = (text) => {
   return Number.isFinite(n) ? n : null;
 };
 
-const attachCashRevenue = async (row) => {
+const attachCashRevenue = async (rows) => {
   // Utama: tunai yang tercatat sistem di rentang shift — ikut ter-update bila ada pembayaran
   // yang masuk belakangan (mis. sinkron Smartlink setelah closing). Angka laporan kasir disimpan
-  // sebagai pembanding.
-  const reported = parseReportTunai(row.report_text);
-  let cash = null;
+  // sebagai pembanding. Dihitung sekaligus untuk semua shift (bukan query per shift).
+  let cashMap = null;
   try {
-    // Uang tunai fisik shift ini (termasuk pelunasan tunai backdate yang diinput di shift ini)
-    const rev = await getShiftRevenue(row);
-    cash = rev.cashTunai ?? rev.tunai;
-  } catch (_) {
-    cash = reported;
+    // Uang tunai fisik shift (termasuk pelunasan tunai backdate yang diinput di shift itu)
+    cashMap = await getShiftsCashTunai(rows);
+  } catch (err) {
+    console.error('attachCashRevenue:', err.message);
   }
-  return { ...row, cash_revenue: cash, cash_reported: reported };
+  return rows.map((row) => {
+    const reported = parseReportTunai(row.report_text);
+    const cash = cashMap && cashMap.has(Number(row.id)) ? cashMap.get(Number(row.id)) : reported;
+    return { ...row, cash_revenue: cash, cash_reported: reported };
+  });
 };
 
 /**
@@ -116,11 +118,11 @@ const loadShiftRows = async ({ outletId, start, end, todayKey }) => {
     params.push(outletId);
   }
   if (start) {
-    sql += ' AND DATE(s.closed_at) >= ?';
-    params.push(start);
+    sql += ' AND s.closed_at >= ?';
+    params.push(`${start} 00:00:00`);
   }
-  sql += ' AND DATE(s.closed_at) <= ? ORDER BY s.closed_at DESC, s.id DESC';
-  params.push(end);
+  sql += ' AND s.closed_at <= ? ORDER BY s.closed_at DESC, s.id DESC';
+  params.push(`${end} 23:59:59`);
 
   const [rows] = await myWaschenPool.query(sql, params);
   const nameMap = await getEmployeeNames(rows.flatMap((r) => [
@@ -128,7 +130,7 @@ const loadShiftRows = async ({ outletId, start, end, todayKey }) => {
     r.closed_by_employee_id,
     r.deposit_uploaded_by
   ]));
-  const withCash = await Promise.all(rows.map(attachCashRevenue));
+  const withCash = await attachCashRevenue(rows);
   return withCash.map((r) => withDepositStatus(r, nameMap, todayKey));
 };
 
@@ -191,7 +193,7 @@ export const getPendingDepositCount = async (req, res) => {
     }
     const [rawRows] = await myWaschenPool.query(sql, params);
     // Closing tanpa pembayaran tunai = Tidak Perlu Setor, tidak dihitung
-    const rows = (await Promise.all(rawRows.map(attachCashRevenue)))
+    const rows = (await attachCashRevenue(rawRows))
       .filter((r) => !(r.cash_revenue != null && Math.round(Number(r.cash_revenue)) <= 0));
 
     const todayKey = todayWibISO();
@@ -272,7 +274,7 @@ export const uploadDepositProof = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'Bukti setoran berhasil diupload',
-      data: withDepositStatus(await attachCashRevenue(updated), nameMap, todayWibISO())
+      data: withDepositStatus((await attachCashRevenue([updated]))[0], nameMap, todayWibISO())
     });
   } catch (error) {
     console.error('uploadDepositProof:', error);

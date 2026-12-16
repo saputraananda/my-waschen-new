@@ -384,7 +384,7 @@ function ClosingItem({ row, dueDays, onUpload }) {
           {row.cash_reported != null && row.cash_revenue != null
             && Math.round(row.cash_reported) !== Math.round(row.cash_revenue) && (
             <span className="block text-[10px] font-bold text-amber-700 tabular-nums">
-              Laporan kasir: {fmtRp(row.cash_reported)}
+              Saat closing: {fmtRp(row.cash_reported)}
             </span>
           )}
         </div>
