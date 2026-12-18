@@ -8,6 +8,7 @@ import CascadingPaymentSelector, {
   customerWalletBalances
 } from './CascadingPaymentSelector.jsx';
 import PaymentProofFields from './PaymentProofFields.jsx';
+import BackdatePaymentField, { paidDatePayload } from './BackdatePaymentField.jsx';
 import { paymentProofOptional } from '../utils/authSession.js';
 import { formatRupiah } from '../utils/FormatRupiah.js';
 
@@ -42,14 +43,16 @@ export function RupiahAmountInput({ value, onChange, disabled = false, className
 
 export const MAX_SPLIT_LINES = 3; // + metode utama = maks 4 metode
 
-export const newSplitLine = (amount = 0) => ({
+export const newSplitLine = (amount = 0, paidDate = '') => ({
   key: `${Date.now()}-${Math.random()}`,
   mainCategory: 'Tunai',
   edcCardType: 'Debit Card',
   isCrossTransfer: false,
   crossBankOutletId: 1,
   amount,
-  proofFile: null
+  proofFile: null,
+  // Tanggal bayar metode ini (backdate per metode); '' = hari ini
+  paidDate
 });
 
 /** Daftar baris lengkap (metode utama + tambahan) dengan nominal final; baris terakhir = sisa. */
@@ -94,7 +97,7 @@ export function validateSplitPayments(payments, { total, customer, hasMainProof 
  * Unggah bukti tiap metode non-tunai (POST /api/upload) lalu bentuk `payments` untuk backend.
  * `mainProofUrl` = URL bukti metode utama yang sudah diunggah parent (opsional).
  */
-export async function buildSplitPayload(payments, { activeOutletId, activeOutletName, outlets = [], mainProofUrl = null } = {}) {
+export async function buildSplitPayload(payments, { activeOutletId, activeOutletName, outlets = [], mainProofUrl = null, mainPaidDate = '' } = {}) {
   const out = [];
   for (const l of payments) {
     const method = resolvePaymentMethodString({
@@ -120,7 +123,7 @@ export async function buildSplitPayload(payments, { activeOutletId, activeOutlet
         proofUrl = mainProofUrl || null;
       }
     }
-    out.push({ method, amount: l.amount, proofUrl });
+    out.push({ method, amount: l.amount, proofUrl, paidDate: paidDatePayload(l.key === 'main' ? mainPaidDate : l.paidDate) });
   }
   return out;
 }
@@ -152,7 +155,13 @@ export default function SplitPaymentLines({
   /** Dipanggil saat tombol Split ditekan (mis. Order Baru: DP otomatis saldo → kembali Lunas). */
   onStart,
   /** Total acuan saat mulai split (default = total). */
-  startTotal
+  startTotal,
+  /** Pelunasan: tampilkan pilihan tanggal bayar per metode bila Bayar Backdate aktif. */
+  showPaidDate = false,
+  /** Tanggal nota (batas bawah tanggal bayar). */
+  backdateMinDate,
+  /** Tanggal bayar metode 1 — default tanggal untuk metode baru. */
+  mainPaidDate = ''
 }) {
   const isSplit = lines.length > 0;
   const payments = computeSplitPayments({ total, main, mainAmount, lines });
@@ -168,7 +177,7 @@ export default function SplitPaymentLines({
     onStart?.();
     // Metode 1 Potong Saldo kurang → pakai seluruh saldo, sisanya metode 2
     setMainAmount(bal > 0 && bal < base ? bal : Math.floor(base / 2));
-    setLines([newSplitLine()]);
+    setLines([newSplitLine(0, mainPaidDate)]);
   };
 
   // Tambah metode: sisa saat ini dibagi dua antara baris terakhir lama & baris baru
@@ -177,7 +186,7 @@ export default function SplitPaymentLines({
     const half = Math.floor((payments[payments.length - 1]?.amount || 0) / 2);
     setLines((prev) => [
       ...prev.map((l, i) => (i === prev.length - 1 ? { ...l, amount: half } : l)),
-      newSplitLine()
+      newSplitLine(0, lines[lines.length - 1]?.paidDate ?? mainPaidDate)
     ]);
   };
 
@@ -252,6 +261,16 @@ export default function SplitPaymentLines({
               selectedCustomer={selectedCustomer}
               grandTotal={l.amount}
             />
+            {showPaidDate && (
+              <BackdatePaymentField
+                compact
+                label={`Tanggal Bayar Metode ${idx + 2}`}
+                value={l.paidDate || ''}
+                onChange={(v) => update(l.key, { paidDate: v })}
+                minDate={backdateMinDate}
+                paymentMethod={l.mainCategory}
+              />
+            )}
             {needsProof(l.mainCategory) ? (
               <PaymentProofFields
                 orderNo={`${proofLabelPrefix} (Metode ${idx + 2})`}

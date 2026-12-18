@@ -40,7 +40,7 @@ const fmtLong = (ymd) => new Date(`${ymd}T00:00:00`).toLocaleDateString('id-ID',
  * Pilihan tanggal bayar untuk modal pelunasan. Hanya tampil bila admin mengizinkan bayar backdate.
  * value '' = hari ini. minDate = tanggal nota (tidak boleh bayar sebelum nota dibuat).
  */
-export default function BackdatePaymentField({ value, onChange, minDate, paymentMethod }) {
+export default function BackdatePaymentField({ value, onChange, minDate, paymentMethod, label = 'Tanggal Bayar', compact = false }) {
   const enabled = useBackdateSetting(true);
   const today = todayWib();
   // Tunai boleh backdate: revenue ke tanggal bayar, tetapi uangnya tetap di laci & disetor shift hari ini
@@ -60,7 +60,7 @@ export default function BackdatePaymentField({ value, onChange, minDate, payment
   return (
     <div className={`rounded-xl border p-3 ${backdated ? 'border-amber-300 bg-amber-50' : 'border-[#e0e0e0] bg-[#fafafa]'}`}>
       <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 mb-1.5">
-        <CalendarDays className="h-3.5 w-3.5" /> Tanggal Bayar
+        <CalendarDays className="h-3.5 w-3.5" /> {label}
       </label>
       <div className="flex items-center gap-2">
         <input
@@ -81,7 +81,7 @@ export default function BackdatePaymentField({ value, onChange, minDate, payment
           </button>
         )}
       </div>
-      <p className={`text-[10px] font-medium mt-1 ${backdated ? 'text-amber-800' : 'text-slate-500'}`}>
+      <p className={`text-[10px] font-medium mt-1 ${backdated ? 'text-amber-800' : 'text-slate-500'} ${compact && !backdated ? 'hidden' : ''}`}>
         {backdated
           ? `Backdate: pelunasan dicatat tanggal ${fmtLong(current)}.`
           : 'Pelunasan dicatat hari ini. Ubah tanggal bila pembayaran terjadi di hari sebelumnya.'}

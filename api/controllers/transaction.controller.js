@@ -6,7 +6,7 @@ import { emitDashboardRefresh } from '../socket.js';
 import { applyTransactionSpendingUpdate } from '../utils/spendingTier.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
 import { insertPaymentLog, resolvePaymentStatus, buildPaymentProofUrl, attachProofToPaymentLog, getProofLock, replaceProofFile } from '../utils/paymentLog.js';
-import { resolvePaidAt, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
+import { resolvePaidAtList, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
 import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLifecycleStatus, workStatusTabSql } from '../utils/workStatus.js';
 import { consumeServiceBom } from '../utils/inventoryStock.js';
 import { generateAccessCode } from '../utils/accessCode.js';
@@ -2307,7 +2307,9 @@ export const settlePaymentBatch = async (req, res) => {
       method: String(p?.method || 'Tunai').trim() || 'Tunai',
       amount: Math.round((parseFloat(p?.amount) || 0) * 100) / 100,
       wallet: walletFromMethod(p?.method),
-      proofUrl: null
+      proofUrl: null,
+      // Tanggal bayar per metode (split); kosong = tanggal bayar utama
+      paidDate: p?.paidDate || null
     }));
     for (const [i, p] of payments.entries()) {
       p.proofUrl = p.wallet ? null : (rawPayments[i]?.proofUrl || null);
@@ -2349,15 +2351,16 @@ export const settlePaymentBatch = async (req, res) => {
       : payments[0].method;
     const batchProofUrl = payments.find((p) => p.proofUrl)?.proofUrl || null;
 
-    const paid = await resolvePaidAt(connection, {
-      paidDate,
+    const paidRes = await resolvePaidAtList(connection, payments, {
+      fallbackDate: paidDate,
       transactionIds: lockedOrders.map(({ order }) => order.id),
       paymentMethod: batchMethod
     });
-    if (paid.error) {
+    if (paidRes.error) {
       await connection.rollback();
-      return res.status(400).json({ success: false, message: paid.error });
+      return res.status(400).json({ success: false, message: paidRes.error });
     }
+    payments.forEach((p, i) => { p.paid = paidRes.list[i]; });
 
     const [batchResult] = await connection.query(
       `INSERT INTO tr_payment_batch 
@@ -2406,6 +2409,10 @@ export const settlePaymentBatch = async (req, res) => {
       if (need > 0.5) throw new Error('Alokasi pembayaran tidak cukup untuk semua nota');
 
       const lastChunk = chunks[chunks.length - 1];
+      // paid_at nota = pembayaran paling akhir di antara metode yang mengisi nota ini
+      const paid = chunks.find((c) => !c.paid?.backdated)?.paid
+        || chunks.reduce((best, c) => (!best || c.paid.paidAt > best.paidAt ? c.paid : best), null)
+        || paidRes.latest;
       const noteProof = [...chunks].reverse().find((c) => c.proofUrl)?.proofUrl || null;
 
       if (noteProof && order.payment_proof_url && noteProof !== order.payment_proof_url) {
@@ -2454,9 +2461,9 @@ export const settlePaymentBatch = async (req, res) => {
             ch.amount,
             ch.method,
             ch.proofUrl,
-            `Pelunasan gabungan #${batchNo}${splitNote}${paidByOther ? ` · dibayar oleh ${customerRow.name}` : ''}${backdateNote(paid)}`,
+            `Pelunasan gabungan #${batchNo}${splitNote}${paidByOther ? ` · dibayar oleh ${customerRow.name}` : ''}${backdateNote(ch.paid)}`,
             cashierEmployeeId,
-            paymentLogCreatedAt(paid)
+            paymentLogCreatedAt(ch.paid)
           ]
         );
       }

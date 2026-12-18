@@ -114,3 +114,28 @@ export const backdateNote = (paid) =>
 
 /** created_at log pembayaran: tanggal bayar backdate, atau null (= NOW() bawaan tabel). */
 export const paymentLogCreatedAt = (paid) => (paid?.backdated ? paid.paidAt : null);
+
+/**
+ * Split payment dengan tanggal bayar per metode (keputusan user 2026-12-18): tiap metode boleh punya
+ * paidDate sendiri (mis. QRIS dibayar kemarin, Tunai hari ini). `items` = [{ paidDate }] sejajar dengan
+ * daftar metode; paidDate kosong = pakai `fallbackDate` (tanggal metode utama / lama).
+ * Return { error } atau { list: [paid per metode], latest } — latest = pembayaran paling akhir, dipakai
+ * untuk paid_at / settled_at nota (hari ini bila ada metode yang tidak di-backdate).
+ */
+export const resolvePaidAtList = async (connection, items, { fallbackDate, transactionIds = [], paymentMethod = '' } = {}) => {
+  const cache = new Map();
+  const list = [];
+  for (const it of items) {
+    const date = String(it?.paidDate || fallbackDate || '').trim();
+    if (!cache.has(date)) {
+      const paid = await resolvePaidAt(connection, { paidDate: date, transactionIds, paymentMethod });
+      if (paid.error) return { error: paid.error };
+      cache.set(date, paid);
+    }
+    list.push(cache.get(date));
+  }
+  const latest = list.find((p) => !p.backdated)
+    || list.reduce((best, p) => (!best || p.paidAt > best.paidAt ? p : best), null)
+    || { sql: 'NOW()', params: [], backdated: false };
+  return { list, latest };
+};

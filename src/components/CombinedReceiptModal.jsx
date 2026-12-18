@@ -90,7 +90,9 @@ export default function CombinedReceiptModal({
     isCrossTransfer: false,
     crossBankOutletId: 1,
     amount: 0,
-    proofFile: null
+    proofFile: null,
+    // Tanggal bayar metode ini (backdate per metode); default = tanggal metode 1
+    paidDate
   });
   const updateSplitLine = (key, patch) =>
     setSplitLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -435,7 +437,12 @@ export default function CombinedReceiptModal({
               }
             }
           }
-          payments.push({ method, amount: l.amount, proofUrl: lineProof || null });
+          payments.push({
+            method,
+            amount: l.amount,
+            proofUrl: lineProof || null,
+            paidDate: paidDatePayload(l.key === 'main' ? paidDate : l.paidDate)
+          });
         }
       }
 
@@ -718,6 +725,11 @@ export default function CombinedReceiptModal({
                   <PaymentProofFields orderNo="Pelunasan Gabungan" file={proofFile} onFile={setProofFile} />
                 </div>
               )}
+              {isSplit && (
+                <div className="mt-3">
+                  <BackdatePaymentField compact label="Tanggal Bayar Metode 1" value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={latestOrderDate} />
+                </div>
+              )}
             </div>
 
             {splitPayments.slice(1).map((l, idx) => {
@@ -761,6 +773,14 @@ export default function CombinedReceiptModal({
                     activeOutletName={activeOutletName}
                     selectedCustomer={payerWithWallets}
                     grandTotal={l.amount}
+                  />
+                  <BackdatePaymentField
+                    compact
+                    label={`Tanggal Bayar Metode ${idx + 2}`}
+                    value={l.paidDate || ''}
+                    onChange={(v) => updateSplitLine(l.key, { paidDate: v })}
+                    paymentMethod={l.mainCategory}
+                    minDate={latestOrderDate}
                   />
                   {l.mainCategory !== 'Tunai' && !lineWallet && (
                     <PaymentProofFields
@@ -809,9 +829,11 @@ export default function CombinedReceiptModal({
               )}
             </div>
 
-            <div className="sm:col-span-2">
-              <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={latestOrderDate} />
-            </div>
+            {!isSplit && (
+              <div className="sm:col-span-2">
+                <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={latestOrderDate} />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700 block">Nominal Pelunasan (Rp)</label>

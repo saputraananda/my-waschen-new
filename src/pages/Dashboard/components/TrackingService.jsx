@@ -386,7 +386,8 @@ export default function TrackingService({
             activeOutletId: localStorage.getItem('activeOutletId') || 2,
             activeOutletName: localStorage.getItem('activeOutletName') || 'Waschen Laundry Citra Gran',
             outlets,
-            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null
+            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null,
+            mainPaidDate: paidDate
           }
         )
         : undefined;
@@ -1118,7 +1119,7 @@ export default function TrackingService({
                         selectedCustomer={paymentModalOrder}
                         grandTotal={splitLines.length ? splitMainAmount : payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || Math.max(0, (paymentModalOrder.grandTotal || 0) - (paymentModalOrder.paidAmount || 0))}
                       />
-                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={paymentModalOrder.rawDate} />
+                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={paymentModalOrder.rawDate} label={splitLines.length ? 'Tanggal Bayar Metode 1' : undefined} />
 
                       <PaymentAmountField
                         remaining={remainingOf(paymentModalOrder)}
@@ -1134,6 +1135,9 @@ export default function TrackingService({
                         setMainAmount={setSplitMainAmount}
                         lines={splitLines}
                         setLines={setSplitLines}
+                        showPaidDate
+                        backdateMinDate={paymentModalOrder.rawDate}
+                        mainPaidDate={paidDate}
                         selectedCustomer={paymentModalOrder}
                         activeOutletId={localStorage.getItem('activeOutletId') || 2}
                         activeOutletName={localStorage.getItem('activeOutletName') || 'Waschen Laundry Citra Gran'}

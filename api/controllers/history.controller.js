@@ -6,7 +6,7 @@ import { emitDashboardRefresh } from '../socket.js';
 import { applyDepositOnPayment } from '../utils/customerDeposit.js';
 import { getWalletBalances, isWalletMethod } from '../utils/wallet.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
-import { resolvePaidAt, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
+import { resolvePaidAtList, backdateNote, paymentLogCreatedAt } from '../utils/backdatePayment.js';
 import {
   insertPaymentLog,
   buildPaymentProofUrl,
@@ -394,16 +394,6 @@ export const updateTransactionPayment = async (req, res) => {
     const newPaid = Math.round((currentPaid + payNow) * 100) / 100;
     const newRemaining = Math.round(Math.max(0, grandTotal - newPaid) * 100) / 100;
 
-    const paid = await resolvePaidAt(connection, {
-      paidDate,
-      transactionIds: [order.id],
-      paymentMethod: paymentMethod || order.payment_method || 'Tunai'
-    });
-    if (paid.error) {
-      await connection.rollback();
-      return res.status(400).json({ success: false, message: paid.error });
-    }
-
     const settlerId = cashierEmployeeId || order.cashier_employee_id || null;
 
     // Satu metode (lama) atau split beberapa metode; Potong Saldo tanpa bukti bayar
@@ -413,7 +403,9 @@ export const updateTransactionPayment = async (req, res) => {
     ).map((c) => ({
       method: String(c?.method || 'Tunai').trim() || 'Tunai',
       amount: Math.round((parseFloat(c?.amount) || 0) * 100) / 100,
-      proofUrl: isWalletMethod(c?.method) ? null : (c?.proofUrl || null)
+      proofUrl: isWalletMethod(c?.method) ? null : (c?.proofUrl || null),
+      // Tanggal bayar per metode (split); kosong = tanggal bayar utama
+      paidDate: c?.paidDate || null
     }));
     if (chunks.length > 5 || chunks.some((c) => !(c.amount > 0))
       || Math.abs(chunks.reduce((sum, c) => sum + c.amount, 0) - payNow) > 0.5) {
@@ -425,6 +417,18 @@ export const updateTransactionPayment = async (req, res) => {
     }
     if (chunks.length === 1) chunks[0].amount = payNow;
     const method = chunks[chunks.length - 1].method;
+
+    // Tanggal bayar tiap metode (backdate per metode); paid = pembayaran paling akhir untuk paid_at nota
+    const paidRes = await resolvePaidAtList(connection, chunks, {
+      fallbackDate: paidDate,
+      transactionIds: [order.id],
+      paymentMethod: paymentMethod || order.payment_method || 'Tunai'
+    });
+    if (paidRes.error) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, message: paidRes.error });
+    }
+    const paid = paidRes.latest;
 
     let depositResult = null;
     let paidSoFar = currentPaid;
@@ -451,9 +455,9 @@ export const updateTransactionPayment = async (req, res) => {
         paymentProofUrl: ch.proofUrl,
         notes: (notes || (!isLast || isPartial
           ? `Bayar sebagian nota ${order.order_no} (sisa Rp ${sisaNow.toLocaleString('id-ID')})`
-          : `Pelunasan nota ${order.order_no}`)) + splitNote + backdateNote(paid),
+          : `Pelunasan nota ${order.order_no}`)) + splitNote + backdateNote(paidRes.list[ci]),
         cashierEmployeeId: settlerId,
-        createdAt: paymentLogCreatedAt(paid)
+        createdAt: paymentLogCreatedAt(paidRes.list[ci])
       });
     }
 

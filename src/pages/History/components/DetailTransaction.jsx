@@ -620,7 +620,8 @@ export default function DetailTransaction() {
             activeOutletId: activeOutletId,
             activeOutletName: activeOutletName,
             outlets,
-            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null
+            mainProofUrl: proofFile && mainCategory !== 'Tunai' ? proofUrl : null,
+            mainPaidDate: paidDate
           }
         )
         : undefined;
@@ -1702,7 +1703,7 @@ export default function DetailTransaction() {
                         selectedCustomer={order}
                         grandTotal={splitLines.length ? splitMainAmount : payMode === 'partial' ? (Number(payAmountText) || 0) : paymentDetail?.remaining || remaining || order.grandTotal}
                       />
-                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={order.rawDate} />
+                      <BackdatePaymentField value={paidDate} onChange={setPaidDate} paymentMethod={mainCategory} minDate={order.rawDate} label={splitLines.length ? 'Tanggal Bayar Metode 1' : undefined} />
                       <PaymentAmountField
                         remaining={lockedPayAmount()}
                         mode={payMode}
@@ -1717,6 +1718,9 @@ export default function DetailTransaction() {
                         setMainAmount={setSplitMainAmount}
                         lines={splitLines}
                         setLines={setSplitLines}
+                        showPaidDate
+                        backdateMinDate={order.rawDate}
+                        mainPaidDate={paidDate}
                         selectedCustomer={order}
                         activeOutletId={activeOutletId}
                         activeOutletName={activeOutletName}
