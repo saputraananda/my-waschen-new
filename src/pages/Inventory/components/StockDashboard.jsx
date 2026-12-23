@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import axios from 'axios';
-import { Search, AlertTriangle, RefreshCcw, SlidersHorizontal, ClipboardCheck, Truck } from 'lucide-react';
+import { Search, RefreshCcw, ClipboardCheck, Truck } from 'lucide-react';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
 import { formatWibDateTime } from '../../../utils/wib.js';
 
@@ -18,11 +18,6 @@ const ROLE_LABEL = {
   'Delivery Staff': 'Tim Delivery'
 };
 
-function ownerLabel(value) {
-  if (!value) return '';
-  return String(value).split(',').map((part) => ROLE_LABEL[part.trim()] || part.trim()).join(', ');
-}
-
 function fmtQty(n) {
   const v = parseFloat(n);
   if (Number.isNaN(v)) return '0';
@@ -31,57 +26,22 @@ function fmtQty(n) {
 
 const numCls = 'w-full px-3 py-2.5 border border-[#e0e0e0] rounded-xl text-sm font-black outline-none focus:border-[#5f1340] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 
-function LastCount({ value, unit }) {
-  if (!value) return <span className="text-slate-300">–</span>;
-  return (
-    <span className="block leading-tight">
-      <span className="font-black text-[#313030]">{fmtQty(value.qty)}</span>
-      <span className="text-slate-400"> {unit || ''}</span>
-      <span className="block text-[10px] font-semibold text-slate-400">
-        {formatWibDateTime(value.at)}{value.by ? ` · ${value.by}` : ''}
-      </span>
-    </span>
-  );
+/** Hitung fisik terakhir (Set outlet atau SO Management, mana yang paling baru). */
+function lastCheckOf(r) {
+  const list = [r.last_outlet && { ...r.last_outlet, kind: 'Set outlet' }, r.last_management && { ...r.last_management, kind: 'SO Management' }]
+    .filter(Boolean)
+    .sort((x, y) => String(y.at).localeCompare(String(x.at)));
+  return list[0] || null;
 }
 
-function ThresholdModal({ row, onClose, onDone }) {
-  const { showAlert } = useAppDialog();
-  const [minStock, setMinStock] = useState(String(row.min_stock ?? 0));
-  const [saving, setSaving] = useState(false);
-
-  const submit = async () => {
-    setSaving(true);
-    try {
-      const res = await axios.put(`/api/inventory/stock/${row.stock_id}`, { minStock: parseFloat(minStock) || 0 });
-      if (!res.data?.success) throw new Error(res.data?.message || 'Gagal');
-      onDone();
-      onClose();
-    } catch (err) {
-      await showAlert({ title: 'Gagal', message: err?.response?.data?.message || err.message, type: 'error' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
+function LastChecked({ row }) {
+  const v = lastCheckOf(row);
+  if (!v) return <span className="text-xs font-bold text-slate-300">Belum pernah</span>;
   return (
-    <div className="fixed inset-0 z-[100] bg-[#313030]/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-3xl border w-full max-w-sm shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b bg-[#f8f8f8]">
-          <h3 className="text-sm font-black">Min Stock</h3>
-          <p className="text-[11px] text-slate-500 font-bold">{row.item_name}</p>
-        </div>
-        <div className="p-4">
-          <label className="text-[10px] font-extrabold uppercase block mb-1">Peringatan bila stok di bawah</label>
-          <input type="number" step="0.01" min="0" value={minStock} onChange={(e) => setMinStock(e.target.value)} className={numCls} />
-        </div>
-        <div className="p-4 border-t bg-[#f8f8f8] flex gap-2">
-          <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-xl border text-xs font-black cursor-pointer">Batal</button>
-          <button type="button" disabled={saving} onClick={submit} className="flex-1 py-2.5 rounded-xl bg-[#5f1340] text-white text-xs font-black cursor-pointer disabled:opacity-50">
-            Simpan
-          </button>
-        </div>
-      </div>
-    </div>
+    <span className="block leading-tight">
+      <span className="block text-[13px] font-bold text-slate-600 tabular-nums">{formatWibDateTime(v.at)}</span>
+      <span className="mt-1 block text-[11px] font-semibold text-slate-400 truncate">{v.kind}{v.by ? ` · ${v.by}` : ''}</span>
+    </span>
   );
 }
 
@@ -159,17 +119,15 @@ function SetModal({ row, onClose, onDone }) {
 function SetButton({ onClick }) {
   return (
     <button type="button" onClick={onClick}
-      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#5f1340] text-white text-[11px] font-black cursor-pointer hover:bg-[#4a0d31]">
-      <ClipboardCheck className="h-3.5 w-3.5" /> Set
+      className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#5f1340] text-white text-xs font-black cursor-pointer transition hover:bg-[#4a0d31] active:scale-95">
+      <ClipboardCheck className="h-4 w-4" /> Set Stok
     </button>
   );
 }
 
 export default function StockDashboard({ stockRows, stockMeta, loading, activeOutletId, activeOutletName, onRefresh }) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterLow, setFilterLow] = useState(false);
   const [roleFilter, setRoleFilter] = useState('');
-  const [thRow, setThRow] = useState(null);
   const [setRow, setSetRow] = useState(null);
 
   const filtered = useMemo(() => {
@@ -178,11 +136,10 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
       const matchQ = !q
         || String(r.item_name || '').toLowerCase().includes(q)
         || String(r.item_code || '').toLowerCase().includes(q);
-      const matchLow = !filterLow || Number(r.is_low_stock) === 1;
       const matchRole = !roleFilter || String(r.owner_role || '').split(',').map((s) => s.trim()).includes(roleFilter);
-      return matchQ && matchLow && matchRole;
+      return matchQ && matchRole;
     });
-  }, [stockRows, searchQuery, filterLow, roleFilter]);
+  }, [stockRows, searchQuery, roleFilter]);
 
   if (!activeOutletId || activeOutletId === 'Semua') {
     return (
@@ -197,7 +154,7 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
 
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="col-span-2 lg:col-span-1 bg-gradient-to-tr from-[#420a2c] to-[#5f1340] text-white rounded-2xl p-5 shadow-md">
           <span className="text-[10px] uppercase font-bold tracking-widest text-rose-200 block">Outlet Aktif</span>
           <span className="text-lg font-black block mt-2">{activeOutletName}</span>
@@ -205,14 +162,6 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
         <div className="bg-white border border-[#e0e0e0] rounded-2xl p-5 shadow-xs">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Item</span>
           <span className="text-2xl font-black text-[#313030] mt-1 block">{initialLoading ? '…' : (stockMeta.total || 0)}</span>
-        </div>
-        <div className="bg-white border border-[#e0e0e0] rounded-2xl p-5 shadow-xs">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" /> Di Bawah Min
-          </span>
-          <span className={`text-2xl font-black mt-1 block ${(stockMeta.lowStockCount || 0) > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
-            {initialLoading ? '…' : (stockMeta.lowStockCount || 0)}
-          </span>
         </div>
         <div className="bg-white border border-[#e0e0e0] rounded-2xl p-5 shadow-xs">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
@@ -229,7 +178,7 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="text"
-                placeholder="Contoh : Hanger Uk 16 / HRG-001"
+                placeholder="Cari nama item, mis. Hanger Uk 16"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-10 pr-4 py-2 border border-[#e0e0e0] rounded-xl text-xs font-bold outline-none focus:border-[#5f1340]"
@@ -247,15 +196,6 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
           <div className="flex gap-2 shrink-0 w-full xl:w-auto">
             <button
               type="button"
-              onClick={() => setFilterLow((v) => !v)}
-              className={`flex-1 xl:flex-none justify-center whitespace-nowrap px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer flex items-center gap-1.5 ${
-                filterLow ? 'bg-amber-500 text-white' : 'bg-[#f8f8f8] text-slate-600'
-              }`}
-            >
-              <AlertTriangle className="h-3.5 w-3.5" /> Low Stock
-            </button>
-            <button
-              type="button"
               onClick={onRefresh}
               className="flex-1 xl:flex-none justify-center whitespace-nowrap px-3 py-2 rounded-xl text-[11px] font-black bg-[#f8f8f8] text-slate-600 cursor-pointer flex items-center gap-1.5"
             >
@@ -265,104 +205,72 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
         </div>
 
         {/* HP / tablet kecil: kartu */}
-        <div className="md:hidden flex flex-col gap-3">
+        <div className="md:hidden flex flex-col gap-2.5">
           {initialLoading ? (
             <div className="py-10 text-center text-slate-400 text-xs font-semibold">Memuat stok…</div>
           ) : filtered.length === 0 ? (
             <div className="py-10 text-center text-slate-400 text-xs font-semibold">Tidak ada item</div>
           ) : filtered.map((r) => {
-            const low = Number(r.is_low_stock) === 1;
+            const transit = parseFloat(r.in_transit) || 0;
             return (
-              <div key={r.stock_id} className={`border rounded-2xl p-3.5 ${low ? 'border-amber-300 bg-amber-50/40' : 'border-[#e0e0e0] bg-white'}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="font-black text-[#313030] text-xs block break-words">{r.item_name}</span>
-                    <span className="text-[10px] text-slate-400 font-bold">{r.item_code}{r.owner_role ? ` · ${ownerLabel(r.owner_role)}` : ''}</span>
-                  </div>
-                  <span className="shrink-0 text-right">
-                    <span className={`block text-lg font-black leading-none ${low ? 'text-amber-700' : 'text-[#5f1340]'}`}>{fmtQty(r.qty_sisa)}</span>
-                    <span className="text-[10px] font-bold text-slate-400">{r.unit_symbol} · min {fmtQty(r.min_stock)}</span>
+              <div key={r.stock_id} className="rounded-2xl border border-[#e0e0e0] bg-white p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="min-w-0 text-[15px] font-black text-[#313030] break-words">{r.item_name}</span>
+                  <span className="shrink-0 text-right leading-none">
+                    <span className="text-2xl font-black text-[#5f1340] tabular-nums">{fmtQty(r.qty_sisa)}</span>
+                    <span className="ml-1 text-xs font-bold text-slate-400">{r.unit_symbol}</span>
                   </span>
                 </div>
-                {(parseFloat(r.in_transit) || 0) > 0 && (
-                  <p className="mt-2 text-[10px] font-black text-sky-700">+{fmtQty(r.in_transit)} {r.unit_symbol} dalam pengiriman</p>
+                {transit > 0 && (
+                  <p className="mt-1.5 flex items-center gap-1 text-[11px] font-black text-sky-700">
+                    <Truck className="h-3.5 w-3.5" /> +{fmtQty(transit)} {r.unit_symbol} dalam pengiriman
+                  </p>
                 )}
-                <div className="grid grid-cols-2 gap-2 mt-3 text-[11px]">
-                  <div className="bg-[#f8f8f8] rounded-xl px-2.5 py-2">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">Set Outlet</span>
-                    <LastCount value={r.last_outlet} unit={r.unit_symbol} />
-                  </div>
-                  <div className="bg-[#f8f8f8] rounded-xl px-2.5 py-2">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">SO Management</span>
-                    <LastCount value={r.last_management} unit={r.unit_symbol} />
-                  </div>
-                </div>
-                <div className="mt-3 flex gap-2">
-                  <button type="button" title="Min stock" onClick={() => setThRow(r)}
-                    className="shrink-0 inline-flex p-2 rounded-lg bg-slate-100 text-slate-600 cursor-pointer">
-                    <SlidersHorizontal className="h-4 w-4" />
-                  </button>
-                  <button type="button" onClick={() => setSetRow(r)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-[#5f1340] text-white text-xs font-black cursor-pointer">
-                    <ClipboardCheck className="h-4 w-4" /> Set Sisa Stok
-                  </button>
+                <div className="mt-3 flex items-center justify-between gap-3">
+                  <LastChecked row={r} />
+                  <SetButton onClick={() => setSetRow(r)} />
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
+        <div className="hidden md:block overflow-x-auto rounded-2xl border border-[#e0e0e0]">
+          <table className="w-full table-fixed border-collapse">
             <thead>
-              <tr className="bg-[#f8f8f8] text-slate-400 font-extrabold uppercase text-[10px] border-b">
-                <th className="py-3 px-3 text-left">Item</th>
-                <th className="py-3 px-3 text-center">Stok</th>
-                <th className="py-3 px-3 text-center">Min</th>
-                <th className="py-3 px-3 text-center">Set Outlet Terakhir</th>
-                <th className="py-3 px-3 text-center">SO Management Terakhir</th>
-                <th className="py-3 px-3 text-center">Aksi</th>
+              <tr className="bg-[#f8f8f8] text-slate-500 font-extrabold uppercase tracking-wider text-[11px] border-b border-[#e0e0e0]">
+                <th className="py-3.5 px-4 text-center w-[7%]">No</th>
+                <th className="py-3.5 px-4 text-left w-[33%]">Item</th>
+                <th className="py-3.5 px-4 text-center w-[20%]">Stok</th>
+                <th className="py-3.5 px-4 text-center w-[24%]">Terakhir Dicek</th>
+                <th className="py-3.5 px-4 text-center w-[16%]">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#e0e0e0]/70 font-semibold">
+            <tbody className="divide-y divide-[#e0e0e0]/70">
               {loading && filtered.length === 0 ? (
-                <tr><td colSpan={6} className="py-10 text-center text-slate-400">Memuat stok…</td></tr>
+                <tr><td colSpan={5} className="py-10 text-center text-sm text-slate-400">Memuat stok…</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={6} className="py-10 text-center text-slate-400">Tidak ada item</td></tr>
-              ) : filtered.map((r) => {
-                const low = Number(r.is_low_stock) === 1;
+                <tr><td colSpan={5} className="py-10 text-center text-sm text-slate-400">Tidak ada item</td></tr>
+              ) : filtered.map((r, i) => {
+                const transit = parseFloat(r.in_transit) || 0;
                 return (
-                  <tr key={r.stock_id} className={`hover:bg-[#f8f8f8] ${low ? 'bg-amber-50/40' : ''}`}>
-                    <td className="py-3 px-3">
-                      <span className="font-black text-[#313030] block">{r.item_name}</span>
-                      <span className="text-[10px] text-slate-400 font-bold">
-                        {r.item_code}{r.owner_role ? ` · ${ownerLabel(r.owner_role)}` : ''}
-                      </span>
-                      {low && (
-                        <span className="inline-flex items-center gap-1 mt-1 text-[9px] font-black text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-md">
-                          <AlertTriangle className="h-3 w-3" /> Di bawah min
+                  <tr key={r.stock_id} className="align-middle hover:bg-[#fbf7f9] transition-colors">
+                    <td className="py-4 px-4 text-center text-sm font-bold text-slate-400 tabular-nums">{i + 1}</td>
+                    <td className="py-4 px-4 text-base font-black text-[#313030] break-words">{r.item_name}</td>
+                    <td className="py-4 px-4 text-center">
+                      {/* Angka rata kanan + satuan rata kiri di lebar tetap → koma & satuan sejajar antar baris */}
+                      <div className="mx-auto grid w-[130px] grid-cols-[1fr_60px] items-baseline gap-1.5">
+                        <span className="text-right text-2xl font-black leading-none text-[#5f1340] tabular-nums">{fmtQty(r.qty_sisa)}</span>
+                        <span className="text-left text-sm font-bold leading-none text-slate-400 truncate">{r.unit_symbol || ''}</span>
+                      </div>
+                      {transit > 0 && (
+                        <span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] font-black text-sky-700">
+                          <Truck className="h-3.5 w-3.5" /> +{fmtQty(transit)} dikirim
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-3 text-center">
-                      <span className={`block text-sm font-black ${low ? 'text-amber-700' : 'text-[#5f1340]'}`}>{fmtQty(r.qty_sisa)}</span>
-                      <span className="text-[10px] text-slate-400">{r.unit_symbol || ''}</span>
-                      {(parseFloat(r.in_transit) || 0) > 0 && (
-                        <span className="block text-[10px] font-black text-sky-700">+{fmtQty(r.in_transit)} dikirim</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-center">{fmtQty(r.min_stock)}</td>
-                    <td className="py-3 px-3 text-center"><LastCount value={r.last_outlet} unit={r.unit_symbol} /></td>
-                    <td className="py-3 px-3 text-center"><LastCount value={r.last_management} unit={r.unit_symbol} /></td>
-                    <td className="py-3 px-3 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <SetButton onClick={() => setSetRow(r)} />
-                        <button type="button" title="Min stock" onClick={() => setThRow(r)}
-                          className="inline-flex p-1.5 rounded-lg bg-slate-100 text-slate-600 cursor-pointer hover:bg-slate-200">
-                          <SlidersHorizontal className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    <td className="py-4 px-4 text-center"><LastChecked row={r} /></td>
+                    <td className="py-4 px-4 text-center whitespace-nowrap"><SetButton onClick={() => setSetRow(r)} /></td>
                   </tr>
                 );
               })}
@@ -372,7 +280,6 @@ export default function StockDashboard({ stockRows, stockMeta, loading, activeOu
       </div>
 
       {setRow && <SetModal row={setRow} onClose={() => setSetRow(null)} onDone={onRefresh} />}
-      {thRow && <ThresholdModal row={thRow} onClose={() => setThRow(null)} onDone={onRefresh} />}
     </>
   );
 }

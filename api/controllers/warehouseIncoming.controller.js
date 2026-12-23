@@ -1,8 +1,8 @@
 // ════════════════════════════════════════════════════════════════════════════
 // Barang Masuk outlet (Warehouse Management System — AloraSuperApp/agent/WarehouseWaschen.md)
 //   Sumber   : distribusi Warehouse Alora (tr_outlet_incoming.source = 'transfer')
-//              petty cash Disetujui ber-item (tr_petty_cash.item_id) — baris tr_outlet_incoming
-//              (source 'petty_cash') baru dibuat saat outlet Approve / Tolak. Kunci: "pc-<id petty>".
+//              petty cash Disetujui ber-item (tr_petty_cash_item, bisa banyak item) — baris tr_outlet_incoming
+//              (source 'petty_cash', satu per item) baru dibuat saat outlet Approve / Tolak. Kunci: "pc-<id petty>-<id item>".
 //   Approve  : stok outlet + qty diterima; distribusi: stok Warehouse − qty dikirim, selisih dicatat
 //   Tolak    : stok tidak berubah
 // Tabel dibuat oleh SuperApp saat start; bila belum ada → daftar kosong.
@@ -95,50 +95,61 @@ export const listOutletIncoming = async (req, res) => {
   }
 };
 
-/** Petty cash Disetujui ber-item yang belum di-Approve / Tolak outlet → baris virtual "Dikirim". */
+/**
+ * Petty cash Disetujui ber-item yang belum di-Approve / Tolak outlet → baris virtual "Dikirim", SATU PER ITEM.
+ * Item dari tr_petty_cash_item (multi item, dibuat SuperApp; data lama tr_petty_cash.item_id sudah disalin ke sana).
+ * Kunci: "pc-<id petty>-<id item>". Sudah diproses = ada tr_outlet_incoming (petty_cash, id petty, item yang sama).
+ */
 async function pendingPetty(outletId) {
   try {
     const [rows] = await myWaschenPool.query(
-      `SELECT p.id AS source_id, p.item_id, p.qty AS qty_expected, p.unit_price, p.description AS petty_description,
+      `SELECT p.id AS source_id, pi.item_id, pi.qty AS qty_expected, pi.unit_price, p.description AS petty_description,
               p.cashier_employee_id, p.receipt_photo_url, COALESCE(p.approved_at, p.transaction_date) AS created_at,
               i.name AS item_name, COALESCE(u.symbol, u.name) AS unit
-       FROM tr_petty_cash p
-       JOIN mst_inventory_item i ON i.id = p.item_id
+       FROM tr_petty_cash_item pi
+       JOIN tr_petty_cash p ON p.id = pi.petty_cash_id
+       JOIN mst_inventory_item i ON i.id = pi.item_id
        LEFT JOIN mst_unit u ON u.id = i.unit_id
-       WHERE p.outlet_id = ? AND p.type = 'Keluar' AND p.status = 'Disetujui' AND p.item_id IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM tr_outlet_incoming oi WHERE oi.source = 'petty_cash' AND oi.source_id = p.id)
-       ORDER BY p.id ASC
+       WHERE p.outlet_id = ? AND p.type = 'Keluar' AND p.status = 'Disetujui'
+         AND NOT EXISTS (SELECT 1 FROM tr_outlet_incoming oi
+                         WHERE oi.source = 'petty_cash' AND oi.source_id = p.id AND oi.item_id = pi.item_id)
+       ORDER BY p.id ASC, pi.id ASC
        LIMIT 200`,
       [outletId]
     );
-    return rows.map((r) => ({ ...r, id: null, key: `pc-${r.source_id}`, source: 'petty_cash', status: 'Dikirim' }));
+    return rows.map((r) => ({ ...r, id: null, key: `pc-${r.source_id}-${r.item_id}`, source: 'petty_cash', status: 'Dikirim' }));
   } catch (err) {
     if (err?.code === 'ER_BAD_FIELD_ERROR' || isMissingTable(err)) return [];
     throw err;
   }
 }
 
-/** Kunci petty cash untuk Approve / Tolak dari outlet. */
-async function lockPetty(conn, pettyId, outletId) {
-  const [[p]] = await conn.query(
-    `SELECT p.*, i.name AS item_name FROM tr_petty_cash p
-     LEFT JOIN mst_inventory_item i ON i.id = p.item_id
-     WHERE p.id = ? FOR UPDATE`,
-    [pettyId]
-  );
-  if (!p || !p.item_id || p.type !== 'Keluar') return { error: [404, 'Petty cash tidak ditemukan'] };
+/** Kunci satu item petty cash untuk Approve / Tolak dari outlet. */
+async function lockPetty(conn, pettyId, itemId, outletId) {
+  const [[p]] = await conn.query(`SELECT * FROM tr_petty_cash WHERE id = ? FOR UPDATE`, [pettyId]);
+  if (!p || p.type !== 'Keluar') return { error: [404, 'Petty cash tidak ditemukan'] };
   if (outletId && Number(p.outlet_id) !== Number(outletId)) return { error: [400, 'Petty cash ini milik outlet lain'] };
   if (p.status !== 'Disetujui') return { error: [409, 'Petty cash belum / tidak disetujui'] };
+  const wantItem = itemId || Number(p.item_id) || null; // kunci lama "pc-<id>" = item tunggal
+  const [[line]] = await conn.query(
+    `SELECT pi.item_id, pi.qty, pi.unit_price, i.name AS item_name
+     FROM tr_petty_cash_item pi JOIN mst_inventory_item i ON i.id = pi.item_id
+     WHERE pi.petty_cash_id = ? AND pi.item_id = ? LIMIT 1`,
+    [pettyId, wantItem]
+  );
+  if (!line) return { error: [404, 'Item petty cash tidak ditemukan'] };
   const [[done]] = await conn.query(
-    `SELECT status FROM tr_outlet_incoming WHERE source = 'petty_cash' AND source_id = ? LIMIT 1`, [pettyId]
+    `SELECT status FROM tr_outlet_incoming WHERE source = 'petty_cash' AND source_id = ? AND item_id = ? LIMIT 1`,
+    [pettyId, line.item_id]
   );
   if (done) return { error: [409, `Barang petty cash ini sudah ${String(done.status).toLowerCase()}`] };
-  return { petty: p };
+  return { petty: { ...p, item_id: line.item_id, qty: line.qty, unit_price: line.unit_price, item_name: line.item_name } };
 }
 
-const pettyIdOf = (key) => {
-  const m = /^pc-(\d+)$/.exec(String(key || ''));
-  return m ? Number(m[1]) : null;
+/** "pc-<petty>-<item>" (atau kunci lama "pc-<petty>") → { pettyId, itemId } */
+const pettyKeyOf = (key) => {
+  const m = /^pc-(\d+)(?:-(\d+))?$/.exec(String(key || ''));
+  return m ? { pettyId: Number(m[1]), itemId: m[2] ? Number(m[2]) : null } : null;
 };
 
 /** Ambil & kunci baris kiriman; validasi outlet + status Dikirim. */
@@ -179,12 +190,12 @@ export const receiveOutletIncoming = async (req, res) => {
   if (!req.file) return fail(400, 'Foto barang wajib dilampirkan');
   if (!(qtyReceived > 0)) return fail(400, 'Qty diterima harus lebih dari 0 (pakai Tolak bila barang tidak datang)');
 
-  const pettyId = pettyIdOf(req.params.id);
+  const pettyKey = pettyKeyOf(req.params.id);
   const conn = await myWaschenPool.getConnection();
   try {
     await conn.beginTransaction();
-    if (pettyId) {
-      const { petty, error } = await lockPetty(conn, pettyId, outletId);
+    if (pettyKey) {
+      const { petty, error } = await lockPetty(conn, pettyKey.pettyId, pettyKey.itemId, outletId);
       if (error) { await conn.rollback(); return fail(...error); }
       const qtyExpected = r2(petty.qty);
       const diff = r2(qtyReceived - qtyExpected);
@@ -276,12 +287,12 @@ export const rejectOutletIncoming = async (req, res) => {
   const reason = clean(req.body?.reason, 500);
   if (!reason) return res.status(400).json({ success: false, message: 'Alasan penolakan wajib diisi' });
 
-  const pettyId = pettyIdOf(req.params.id);
+  const pettyKey = pettyKeyOf(req.params.id);
   const conn = await myWaschenPool.getConnection();
   try {
     await conn.beginTransaction();
-    if (pettyId) {
-      const { petty, error } = await lockPetty(conn, pettyId, outletId);
+    if (pettyKey) {
+      const { petty, error } = await lockPetty(conn, pettyKey.pettyId, pettyKey.itemId, outletId);
       if (error) { await conn.rollback(); return res.status(error[0]).json({ success: false, message: error[1] }); }
       const at = formatWibSqlDateTime();
       await conn.query(
