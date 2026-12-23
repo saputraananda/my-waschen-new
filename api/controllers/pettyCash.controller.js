@@ -260,7 +260,8 @@ async function resolvePettyItem(categoryId, categoryLabel, itemId) {
     );
     if (!items.length) return { itemId: null };
     const wanted = Number(itemId) || null;
-    if (!wanted) return { itemId: null, error: 'Pilih item barang yang dibeli' };
+    // Item tidak wajib dari POS: dipilih admin SuperApp saat ACC
+    if (!wanted) return { itemId: null };
     if (!items.some((r) => Number(r.item_id) === wanted)) return { itemId: null, error: 'Item tidak termasuk kategori ini' };
     return { itemId: wanted };
   } catch (err) {

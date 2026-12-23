@@ -46,8 +46,8 @@ export default function AddPettyCash({
     ? (qtyValid && unitPriceNum > 0 ? Math.round(Math.round(qtyNum * 100) / 100 * unitPriceNum) : 0)
     : parseRupiah(logForm.amount);
   const selectedCategory = categories.find(c => String(c.id) === String(logForm.categoryId));
-  const categoryItems = isKeluar ? (selectedCategory?.items || []) : [];
-  const selectedItem = categoryItems.find((it) => String(it.id) === String(logForm.itemId));
+  // Item barang (WMS) tidak dipilih di POS — dipilih admin SuperApp saat ACC
+  const selectedItem = null;
 
   useEffect(() => {
     axios.get('/api/masters/petty-cash-categories')
@@ -104,10 +104,6 @@ export default function AddPettyCash({
       showToast('Kategori Belum Dipilih', 'Pilih kategori pengeluaran.', 'error');
       return;
     }
-    if (categoryItems.length && !selectedItem) {
-      showToast('Item Belum Dipilih', 'Pilih barang yang dibeli.', 'error');
-      return;
-    }
     if (isKeluar && (!unitPriceNum || unitPriceNum <= 0)) {
       showToast('Harga Satuan Belum Diisi', 'Isi harga satuan dengan benar.', 'error');
       return;
@@ -135,7 +131,6 @@ export default function AddPettyCash({
       fd.append('type', logForm.type);
       fd.append('category', isKasMasuk ? 'Kas Masuk' : (selectedCategory?.label || selectedCategory?.name || ''));
       if (!isKasMasuk && selectedCategory?.id) fd.append('categoryId', String(selectedCategory.id));
-      if (selectedItem) fd.append('itemId', String(selectedItem.id));
       fd.append('amount', String(numAmount));
       if (isKeluar) {
         fd.append('unitPrice', String(unitPriceNum));
@@ -285,30 +280,9 @@ export default function AddPettyCash({
                     }`}
                   >
                     <span className="text-xs font-black text-[#313030] block leading-snug">{cat.label}</span>
-                    {cat.items?.length > 0 && (
-                      <span className="text-[10px] font-bold text-slate-400">{cat.items.length} item barang</span>
-                    )}
                   </button>
                 ))}
               </div>
-            )}
-            {categoryItems.length > 0 && (
-              <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold text-slate-500">Item yang dibeli *</span>
-                <select
-                  value={logForm.itemId}
-                  onChange={(e) => setLogForm({ ...logForm, itemId: e.target.value })}
-                  className="w-full px-3 py-3 border border-[#e0e0e0] rounded-xl bg-white text-sm font-bold text-[#313030] outline-none focus:border-[#5f1340]"
-                >
-                  <option value="">Pilih item</option>
-                  {categoryItems.map((it) => (
-                    <option key={it.id} value={it.id}>{it.name}{it.unit ? ` (${it.unit})` : ''}</option>
-                  ))}
-                </select>
-                <span className="text-[10px] font-semibold text-slate-400">
-                  Qty diisi dalam satuan item. Setelah disetujui, barang masuk ke Inventory → Barang Masuk untuk dikonfirmasi.
-                </span>
-              </label>
             )}
           </div>
           )}
