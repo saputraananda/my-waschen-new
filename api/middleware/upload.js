@@ -362,3 +362,10 @@ export const isItemPhotoUrl = (url) => {
 export const uploadEvidence = createUploader('assets/evidence');
 
 export default createUploader;
+
+/** Foto penerimaan barang dari Warehouse Alora → {UPLOAD_BASE_DIR}/assets/warehouse-incoming (dikompres) */
+export const WAREHOUSE_INCOMING_SUBDIR = 'assets/warehouse-incoming';
+export const uploadWarehouseIncoming = withImageCompression(createUploader(WAREHOUSE_INCOMING_SUBDIR, {
+  fileTypes: /jpeg|jpg|png|webp/,
+  maxFileSize: 8 * 1024 * 1024
+}).single('photo'));

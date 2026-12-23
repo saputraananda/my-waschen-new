@@ -236,6 +236,39 @@ export const uploadPettyCashEvidenceFile = async (req, res) => {
  * POST /api/petty-cash
  * Buat pengajuan — saldo belum berubah sampai disetujui
  */
+/**
+ * Item turunan kategori petty cash (mst_petty_cash_category_item, dibuat SuperApp).
+ * Kategori dicari dari id; cadangan dari label/nama (client lama).
+ * @returns {{ itemId: number|null, error?: string }}
+ */
+async function resolvePettyItem(categoryId, categoryLabel, itemId) {
+  try {
+    let catId = Number(categoryId) || null;
+    if (!catId && categoryLabel) {
+      const [[c]] = await myWaschenPool.query(
+        'SELECT id FROM mst_petty_cash_category WHERE label = ? OR name = ? ORDER BY is_active DESC LIMIT 1',
+        [categoryLabel, categoryLabel]
+      );
+      catId = c?.id || null;
+    }
+    if (!catId) return { itemId: null };
+    const [items] = await myWaschenPool.query(
+      `SELECT ci.item_id FROM mst_petty_cash_category_item ci
+       JOIN mst_inventory_item i ON i.id = ci.item_id AND i.is_active = 1
+       WHERE ci.category_id = ? AND ci.is_active = 1`,
+      [catId]
+    );
+    if (!items.length) return { itemId: null };
+    const wanted = Number(itemId) || null;
+    if (!wanted) return { itemId: null, error: 'Pilih item barang yang dibeli' };
+    if (!items.some((r) => Number(r.item_id) === wanted)) return { itemId: null, error: 'Item tidak termasuk kategori ini' };
+    return { itemId: wanted };
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') return { itemId: null };
+    throw err;
+  }
+}
+
 export const addPettyCashEntry = async (req, res) => {
   try {
     const {
@@ -250,7 +283,9 @@ export const addPettyCashEntry = async (req, res) => {
       description,
       receiptPhotoUrl,
       isPettyCash,
-      transactionDate
+      transactionDate,
+      categoryId,
+      itemId
     } = req.body;
 
     let evidenceUrl = receiptPhotoUrl || null;
@@ -281,6 +316,15 @@ export const addPettyCashEntry = async (req, res) => {
       return res.status(400).json({ success: false, message: dateError });
     }
 
+    // Item turunan kategori (Warehouse Management System): wajib bila kategori Uang Keluar punya item.
+    // Barangnya masuk ke Barang Masuk outlet setelah petty cash Disetujui.
+    const itemCheck = type === 'Keluar' ? await resolvePettyItem(categoryId, category, itemId) : { itemId: null };
+    if (itemCheck.error) {
+      if (req.file?.path) await safeUnlinkAbsPath(req.file.path);
+      return res.status(400).json({ success: false, message: itemCheck.error });
+    }
+    const pettyItemId = itemCheck.itemId;
+
     const resolvedOutletId = outletId || 2;
     const { shiftId: openShiftId, initialPettyCash } = await getOpenShiftPettyFloat(resolvedOutletId);
     // shiftId dari client tidak dipercaya (bisa basi setelah ganti outlet); pakai shift terbuka outlet ini.
@@ -295,10 +339,13 @@ export const addPettyCashEntry = async (req, res) => {
     const balanceSnapshot = await getApprovedBalance(resolvedOutletId);
     const isPetty = parseIsPettyCash(isPettyCash, 1);
 
+    // Kolom item_id hanya disebut bila ada item (aman sebelum kolom dibuat SuperApp)
+    const itemCol = pettyItemId ? ', item_id' : '';
+    const itemVal = pettyItemId ? ', ?' : '';
     const [result] = await myWaschenPool.query(
       `INSERT INTO tr_petty_cash 
-       (outlet_id, shift_id, cashier_employee_id, type, category, is_petty_cash, amount, qty, unit_price, balance_before, balance_after, description, receipt_photo_url, status, transaction_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? IS NULL, NOW(), TIMESTAMP(?, CURTIME())))`,
+       (outlet_id, shift_id, cashier_employee_id, type, category, is_petty_cash, amount, qty, unit_price, balance_before, balance_after, description, receipt_photo_url, status, transaction_date${itemCol})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? IS NULL, NOW(), TIMESTAMP(?, CURTIME()))${itemVal})`,
       [
         resolvedOutletId,
         resolvedShiftId,
@@ -316,7 +363,8 @@ export const addPettyCashEntry = async (req, res) => {
         evidenceUrl,
         PENDING_STATUS,
         pickedDate,
-        pickedDate
+        pickedDate,
+        ...(pettyItemId ? [pettyItemId] : [])
       ]
     );
 

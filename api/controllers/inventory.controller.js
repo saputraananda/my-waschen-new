@@ -1,19 +1,13 @@
-import { myWaschenPool } from '../db/pool.js';
-import { applyStockMovement, ensureStockRow, recalcStockSisa, isBomAutoEnabled, hideBomLogSql } from '../utils/inventoryStock.js';
-import { todayWibISO, formatWibTime } from '../utils/wib.js';
+import { myWaschenPool, mainPool } from '../db/pool.js';
+import { applyStockMovement, ensureStockRow, isBomAutoEnabled, hideBomLogSql } from '../utils/inventoryStock.js';
+import { setOutletStock } from '../utils/outletStock.js';
+import { broadcastStockChanged } from '../utils/stockRealtime.js';
 
-function todayYmd() {
-  return todayWibISO();
-}
-
-function parseUsageDate(raw) {
-  const s = raw ? String(raw).trim().slice(0, 10) : todayYmd();
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : todayYmd();
-}
-
+/** Nama karyawan: mst_role (akun POS), dilengkapi mst_employee DB utama (akun SuperApp / Manajemen). */
 async function resolveEmployeeNames(employeeIds = []) {
   const ids = [...new Set(employeeIds.filter(Boolean).map((id) => parseInt(id, 10)).filter(Boolean))];
-  if (!ids.length) return new Map();
+  const map = new Map();
+  if (!ids.length) return map;
   try {
     const [rows] = await myWaschenPool.query(
       `SELECT employee_id, employee_name FROM mst_role
@@ -21,11 +15,16 @@ async function resolveEmployeeNames(employeeIds = []) {
          AND employee_name IS NOT NULL AND TRIM(employee_name) != ''`,
       [ids]
     );
-    return new Map(rows.map((r) => [Number(r.employee_id), r.employee_name || null]));
+    rows.forEach((r) => map.set(Number(r.employee_id), r.employee_name));
+    const rest = ids.filter((id) => !map.has(id));
+    if (rest.length) {
+      const [emps] = await mainPool.query('SELECT employee_id, full_name FROM mst_employee WHERE employee_id IN (?)', [rest]);
+      emps.forEach((r) => map.set(Number(r.employee_id), r.full_name));
+    }
   } catch (err) {
     console.warn('resolveEmployeeNames inventory:', err.message);
-    return new Map();
   }
+  return map;
 }
 
 /**
@@ -202,174 +201,123 @@ export const updateInventoryItem = async (req, res) => {
 };
 
 /**
- * GET /api/inventory/stock?outlet_id=&usage_date=&low_stock=1&search=
- * Stok per outlet dengan kolom opname: Stok Awal, Min, Seharusnya, Aktual, Sisa, Selisih
+ * GET /api/inventory/stock?outlet_id=&low_stock=1&search=
+ * Model WMS (Tahap 5): stok terkini = qty_current. Disertai Set outlet & SO Management terakhir
+ * serta qty yang masih dalam pengiriman dari Warehouse.
  */
 export const listOutletStock = async (req, res) => {
   try {
     const { outlet_id, low_stock, search, active } = req.query;
-    const usageDate = parseUsageDate(req.query.usage_date);
-
     if (!outlet_id || outlet_id === 'Semua') {
-      return res.status(400).json({
-        success: false,
-        message: 'outlet_id wajib diisi'
-      });
+      return res.status(400).json({ success: false, message: 'outlet_id wajib diisi' });
     }
-
     const outletId = parseInt(outlet_id, 10);
-    const monthStart = `${usageDate.slice(0, 7)}-01`;
-    const BOM_AUTO_ENABLED = await isBomAutoEnabled();
 
     let sql = `
-      SELECT
-        s.id AS stock_id,
-        s.outlet_id,
-        s.item_id,
-        s.qty_opening,
-        s.period_start,
-        s.qty_current,
-        s.min_stock,
-        s.par_stock,
-        s.is_active AS stock_active,
-        s.updated_at AS stock_updated_at,
-        i.code AS item_code,
-        i.name AS item_name,
-        i.description AS item_description,
-        i.owner_role,
-        i.is_active AS item_active,
-        u.id AS unit_id,
-        u.symbol AS unit_symbol,
-        u.name AS unit_name,
-        COALESCE(s.period_start, ?) AS period_start_effective,
-        COALESCE(sh.qty_seharusnya, 0) AS qty_seharusnya,
-        (
-          SELECT COALESCE(SUM(o.qty_used), 0)
-          FROM tr_stock_opname o
-          WHERE o.outlet_id = s.outlet_id AND o.item_id = s.item_id
-            AND o.usage_date >= COALESCE(s.period_start, ?)
-            AND o.usage_date <= ?
-        ) AS qty_aktual_period,
-        (
-          SELECT COALESCE(o.qty_used, 0)
-          FROM tr_stock_opname o
-          WHERE o.outlet_id = s.outlet_id AND o.item_id = s.item_id AND o.usage_date = ?
-          LIMIT 1
-        ) AS qty_aktual_hari,
-        (
-          SELECT o.id
-          FROM tr_stock_opname o
-          WHERE o.outlet_id = s.outlet_id AND o.item_id = s.item_id AND o.usage_date = ?
-          LIMIT 1
-        ) AS opname_id,
-        (
-          SELECT o.notes
-          FROM tr_stock_opname o
-          WHERE o.outlet_id = s.outlet_id AND o.item_id = s.item_id AND o.usage_date = ?
-          LIMIT 1
-        ) AS opname_notes
+      SELECT s.id AS stock_id, s.outlet_id, s.item_id, s.qty_current, s.min_stock, s.par_stock,
+             s.is_active AS stock_active, s.updated_at AS stock_updated_at,
+             i.code AS item_code, i.name AS item_name, i.description AS item_description,
+             i.owner_role, i.is_active AS item_active,
+             u.id AS unit_id, u.symbol AS unit_symbol, u.name AS unit_name
       FROM tr_inventory_stock s
       INNER JOIN mst_inventory_item i ON i.id = s.item_id
       LEFT JOIN mst_unit u ON u.id = i.unit_id
-      LEFT JOIN (
-        -- Pemakaian seharusnya (BOM x transaksi) dihitung sekali per outlet, bukan per item.
-        -- Rentang tanggal ditulis sargable (tanpa DATE() pada kolom) agar index order_date terpakai.
-        SELECT s2.id AS stock_id, SUM(si.qty_per_service * td.qty) AS qty_seharusnya
-        FROM tr_inventory_stock s2
-        INNER JOIN mst_service_inventory si ON si.item_id = s2.item_id AND si.is_active = 1
-        INNER JOIN tr_transaction t ON t.outlet_id = s2.outlet_id
-        INNER JOIN tr_transaction_detail td ON td.transaction_id = t.id AND td.service_id = si.service_id
-        -- Saklar BOM mati: subquery dikosongkan → Seharusnya/Selisih tampil "–"
-        WHERE s2.outlet_id = ?${BOM_AUTO_ENABLED ? '' : ' AND 0'}
-          AND t.order_date >= COALESCE(s2.period_start, ?)
-          AND t.order_date < DATE_ADD(?, INTERVAL 1 DAY)
-        GROUP BY s2.id
-      ) sh ON sh.stock_id = s.id
-      WHERE s.outlet_id = ?
-    `;
-    // urutan mengikuti kemunculan placeholder: SELECT (eff, aktual x2, hari, id, notes), FROM sh, WHERE
-    const params = [
-      monthStart,
-      monthStart,
-      usageDate,
-      usageDate,
-      usageDate,
-      usageDate,
-      outletId,
-      monthStart,
-      usageDate,
-      outletId
-    ];
-
-    if (active !== '0' && active !== 'false') {
-      sql += ' AND i.is_active = 1 AND s.is_active = 1';
-    }
-
+      WHERE s.outlet_id = ?`;
+    const params = [outletId];
+    if (active !== '0' && active !== 'false') sql += ' AND i.is_active = 1 AND s.is_active = 1';
     if (search && String(search).trim()) {
       sql += ' AND (i.name LIKE ? OR i.code LIKE ?)';
       const q = `%${String(search).trim()}%`;
       params.push(q, q);
     }
-
     sql += ' ORDER BY i.name ASC';
-
     const [rows] = await myWaschenPool.query(sql, params);
 
-    const data = rows.map((r) => {
-      const qtyOpening = parseFloat(r.qty_opening) || 0;
-      const qtySeharusnya = parseFloat(r.qty_seharusnya) || 0;
-      const qtyAktualPeriod = parseFloat(r.qty_aktual_period) || 0;
-      const qtyAktualHari = parseFloat(r.qty_aktual_hari) || 0;
-      const qtySisa = qtyOpening - qtyAktualPeriod;
-      const qtySelisih = BOM_AUTO_ENABLED ? qtyAktualPeriod - qtySeharusnya : null;
-      const isLowStock = qtySisa < (parseFloat(r.min_stock) || 0);
-
-      return {
-        ...r,
-        qty_seharusnya: BOM_AUTO_ENABLED ? qtySeharusnya : null,
-        qty_aktual: qtyAktualPeriod,
-        qty_aktual_hari: qtyAktualHari,
-        qty_sisa: qtySisa,
-        qty_selisih: qtySelisih,
-        is_low_stock: isLowStock ? 1 : 0
-      };
-    });
-
-    if (low_stock === '1' || low_stock === 'true') {
-      const filtered = data.filter((r) => Number(r.is_low_stock) === 1);
-      return res.status(200).json({
-        success: true,
-        data: filtered,
-        meta: {
-          outletId,
-          usageDate,
-          periodStartEffective: monthStart,
-          total: filtered.length,
-          lowStockCount: filtered.length
-        }
+    let counts = [];
+    let transit = [];
+    try {
+      [counts] = await myWaschenPool.query(
+        `SELECT c.item_id, c.source, c.qty_counted, c.employee_id,
+                DATE_FORMAT(c.counted_at, '%Y-%m-%dT%H:%i:%s+07:00') AS counted_at
+         FROM tr_stock_count c
+         JOIN (SELECT item_id, IF(source = 'management', 'management', 'outlet') AS grp, MAX(id) AS id
+               FROM tr_stock_count WHERE location_type = 'outlet' AND location_id = ?
+               GROUP BY item_id, grp) x ON x.id = c.id`,
+        [outletId]
+      );
+      [transit] = await myWaschenPool.query(
+        `SELECT item_id, SUM(qty_expected) AS qty FROM tr_outlet_incoming
+         WHERE outlet_id = ? AND status = 'Dikirim' GROUP BY item_id`,
+        [outletId]
+      );
+    } catch (err) {
+      if (err?.code !== 'ER_NO_SUCH_TABLE') throw err; // tabel WMS dibuat SuperApp saat start
+    }
+    const names = await resolveEmployeeNames(counts.map((c) => c.employee_id));
+    const lastMap = new Map();
+    for (const c of counts) {
+      lastMap.set(`${c.item_id}:${c.source === 'management' ? 'management' : 'outlet'}`, {
+        qty: parseFloat(c.qty_counted) || 0,
+        at: c.counted_at,
+        by: names.get(Number(c.employee_id)) || null,
+        source: c.source
       });
     }
+    const transitMap = new Map(transit.map((t) => [Number(t.item_id), parseFloat(t.qty) || 0]));
 
-    const lowCount = data.filter((r) => Number(r.is_low_stock) === 1).length;
+    let data = rows.map((r) => {
+      const qty = parseFloat(r.qty_current) || 0;
+      const min = parseFloat(r.min_stock) || 0;
+      return {
+        ...r,
+        qty_sisa: qty,
+        is_low_stock: min > 0 && qty < min ? 1 : 0,
+        in_transit: transitMap.get(Number(r.item_id)) || 0,
+        last_outlet: lastMap.get(`${r.item_id}:outlet`) || null,
+        last_management: lastMap.get(`${r.item_id}:management`) || null
+      };
+    });
+    if (low_stock === '1' || low_stock === 'true') data = data.filter((r) => r.is_low_stock === 1);
 
     return res.status(200).json({
       success: true,
       data,
-      meta: {
-        outletId,
-        usageDate,
-        periodStartEffective: data[0]?.period_start_effective || monthStart,
-        total: data.length,
-        lowStockCount: lowCount
-      }
+      meta: { outletId, total: data.length, lowStockCount: data.filter((r) => r.is_low_stock === 1).length }
     });
   } catch (error) {
     console.error('listOutletStock:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal mengambil stok outlet',
-      error: error.message
+    return res.status(500).json({ success: false, message: 'Gagal mengambil stok outlet', error: error.message });
+  }
+};
+
+/**
+ * POST /api/inventory/stock/set  { outletId, itemId, qty, notes? }
+ * "Set" sisa stok dari outlet (SO Outlet). Satu-satunya cara outlet mengubah angka stok.
+ */
+export const setOutletStockHandler = async (req, res) => {
+  const outletId = parseInt(req.body?.outletId, 10);
+  const itemId = parseInt(req.body?.itemId, 10);
+  const qty = parseFloat(String(req.body?.qty ?? '').replace(',', '.'));
+  const notes = String(req.body?.notes || '').replace(/<[^>]*>/g, '').trim().slice(0, 500) || null;
+  if (!outletId || !itemId) return res.status(400).json({ success: false, message: 'Outlet dan item wajib' });
+  if (!Number.isFinite(qty) || qty < 0) return res.status(400).json({ success: false, message: 'Isi sisa stok dengan angka ≥ 0' });
+  const employeeId = Number(req.auth?.employeeId) || parseInt(req.body?.employeeId, 10) || null;
+
+  const conn = await myWaschenPool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const r = await setOutletStock(conn, {
+      outletId, itemId, qty, employeeId, source: 'outlet', notes: notes || 'Set My Waschen POS'
     });
+    await conn.commit();
+    broadcastStockChanged(outletId, { kind: 'stock' });
+    return res.json({ success: true, message: `Sisa stok diset ${r.qtyAfter}`, data: r });
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    console.error('setOutletStockHandler:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menyimpan sisa stok' });
+  } finally {
+    conn.release();
   }
 };
 
@@ -380,7 +328,8 @@ export const listOutletStock = async (req, res) => {
 export const updateStockThresholds = async (req, res) => {
   try {
     const { stockId } = req.params;
-    const { minStock, parStock, isActive, qtyOpening, periodStart } = req.body;
+    // Model WMS: stok awal periode tidak dipakai lagi → hanya min / par / aktif
+    const { minStock, parStock, isActive } = req.body;
 
     const [existing] = await myWaschenPool.query(
       'SELECT * FROM tr_inventory_stock WHERE id = ? LIMIT 1',
@@ -394,23 +343,16 @@ export const updateStockThresholds = async (req, res) => {
       `UPDATE tr_inventory_stock
        SET min_stock = COALESCE(?, min_stock),
            par_stock = COALESCE(?, par_stock),
-           qty_opening = COALESCE(?, qty_opening),
-           period_start = COALESCE(?, period_start),
            is_active = COALESCE(?, is_active),
            updated_at = NOW()
        WHERE id = ?`,
       [
         minStock !== undefined && minStock !== null ? parseFloat(minStock) : null,
         parStock !== undefined && parStock !== null ? parseFloat(parStock) : null,
-        qtyOpening !== undefined && qtyOpening !== null ? parseFloat(qtyOpening) : null,
-        periodStart !== undefined && periodStart !== null ? String(periodStart).slice(0, 10) : null,
         isActive === undefined ? null : (isActive ? 1 : 0),
         stockId
       ]
     );
-
-    const usageDate = todayYmd();
-    await recalcStockSisa(myWaschenPool, stockId, usageDate);
 
     const [rows] = await myWaschenPool.query(
       `SELECT s.*, i.name AS item_name, i.code AS item_code
@@ -436,159 +378,10 @@ export const updateStockThresholds = async (req, res) => {
 };
 
 /**
- * PUT /api/inventory/opname
- * Body: { outletId, itemId, stockId?, usageDate, qtyDelta, direction?: 'add'|'subtract'|'reset', notes?, employeeId? }
- * add/subtract = kumulatif. reset = set total hari ke qtyDelta (angka absolut).
+ * PUT /api/inventory/opname — input pemakaian sudah tidak dipakai (model WMS: hanya Set).
  */
-export const saveStockOpname = async (req, res) => {
-  const connection = await myWaschenPool.getConnection();
-  try {
-    const {
-      outletId,
-      itemId,
-      stockId,
-      usageDate: rawDate,
-      qtyDelta,
-      direction = 'add',
-      employeeId,
-      notes
-    } = req.body;
-
-    const oid = parseInt(outletId, 10);
-    const iid = parseInt(itemId, 10);
-    const usageDate = parseUsageDate(rawDate);
-    const deltaRaw = parseFloat(qtyDelta);
-
-    if (!oid || !iid) {
-      return res.status(400).json({ success: false, message: 'outletId dan itemId wajib' });
-    }
-
-    const isReset = direction === 'reset';
-
-    if (isReset) {
-      if (Number.isNaN(deltaRaw) || deltaRaw < 0) {
-        return res.status(400).json({ success: false, message: 'Total baru tidak valid' });
-      }
-    } else if (!(deltaRaw > 0)) {
-      return res.status(400).json({ success: false, message: 'qtyDelta harus lebih dari 0' });
-    }
-
-    const delta = isReset ? 0 : (direction === 'subtract' ? -deltaRaw : deltaRaw);
-
-    await connection.beginTransaction();
-
-    let sid = parseInt(stockId, 10);
-    if (!sid) {
-      const stock = await ensureStockRow(connection, oid, iid);
-      sid = stock.id;
-    }
-
-    const empId = employeeId
-      || parseInt(req.body.cashierEmployeeId, 10)
-      || null;
-
-    const [[existing]] = await connection.query(
-      `SELECT id, qty_used, notes FROM tr_stock_opname
-       WHERE outlet_id = ? AND item_id = ? AND usage_date = ?
-       LIMIT 1`,
-      [oid, iid, usageDate]
-    );
-
-    const currentQty = parseFloat(existing?.qty_used) || 0;
-    const newQty = isReset ? Math.max(0, deltaRaw) : Math.max(0, currentQty + delta);
-
-    const timeLabel = formatWibTime(new Date()) || '';
-    let logLine;
-    if (isReset) {
-      logLine = `${timeLabel} set ${newQty} (dari ${currentQty})`;
-    } else {
-      const sign = delta >= 0 ? '+' : '';
-      logLine = `${timeLabel} ${sign}${delta}${notes ? ` (${notes})` : ''}`;
-    }
-    const mergedNotes = existing?.notes
-      ? `${existing.notes}; ${logLine}`
-      : logLine;
-
-    await connection.query(
-      `INSERT INTO tr_stock_opname (outlet_id, item_id, stock_id, usage_date, qty_used, employee_id, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         stock_id = VALUES(stock_id),
-         qty_used = ?,
-         employee_id = VALUES(employee_id),
-         notes = ?,
-         updated_at = NOW()`,
-      [oid, iid, sid, usageDate, newQty, empId, mergedNotes, newQty, mergedNotes]
-    );
-
-    // Snapshot sisa sebelum recalc → tulis tr_inventory_log (opname sebelumnya tidak masuk log)
-    const [[stockSnap]] = await connection.query(
-      `SELECT qty_current FROM tr_inventory_stock WHERE id = ? LIMIT 1`,
-      [sid]
-    );
-    const qtyBefore = parseFloat(stockSnap?.qty_current) || 0;
-
-    const recalc = await recalcStockSisa(connection, sid, usageDate);
-    const qtyAfter = recalc?.qtySisa ?? qtyBefore;
-
-    const movementType = isReset ? 'Adjust' : direction === 'subtract' ? 'In' : 'Usage';
-    const logQty = isReset ? Math.abs(newQty - currentQty) : deltaRaw;
-    if (logQty > 0 || isReset) {
-      await connection.query(
-        `INSERT INTO tr_inventory_log
-         (outlet_id, item_id, stock_id, movement_type, qty, qty_before, qty_after, employee_id, reference_type, reference_id, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'opname', ?, ?)`,
-        [
-          oid,
-          iid,
-          sid,
-          movementType,
-          logQty,
-          qtyBefore,
-          qtyAfter,
-          empId,
-          existing?.id || null,
-          'SO My Waschen POS'
-        ]
-      );
-    }
-
-    await connection.commit();
-
-    const [[opnameRow]] = await myWaschenPool.query(
-      `SELECT * FROM tr_stock_opname
-       WHERE outlet_id = ? AND item_id = ? AND usage_date = ? LIMIT 1`,
-      [oid, iid, usageDate]
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: isReset
-        ? `Total diset ke ${newQty}`
-        : direction === 'subtract'
-          ? `Dikurangi ${deltaRaw} — total ${newQty}`
-          : `Ditambah ${deltaRaw} — total ${newQty}`,
-      data: {
-        opname: opnameRow,
-        qtyBefore: currentQty,
-        qtyAfter: newQty,
-        qtyDelta: delta,
-        qtySisa: recalc?.qtySisa ?? null,
-        qtyAktualPeriod: recalc?.qtyAktual ?? null
-      }
-    });
-  } catch (error) {
-    await connection.rollback();
-    console.error('saveStockOpname:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal menyimpan pemakaian aktual',
-      error: error.message
-    });
-  } finally {
-    connection.release();
-  }
-};
+export const saveStockOpname = async (_req, res) =>
+  res.status(410).json({ success: false, message: 'Input pemakaian sudah tidak dipakai. Gunakan Set sisa stok.' });
 
 /**
  * POST /api/inventory/stock/ensure

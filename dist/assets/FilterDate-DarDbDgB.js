@@ -1,0 +1,1 @@
+import{a9 as i}from"./index-BB3ZL3hm.js";function o(t,r={dateStyle:"medium",timeStyle:"short"}){if(t==null||t==="")return"-";const e=t instanceof Date?t:new Date(t);return Number.isNaN(e.getTime())?"-":e.toLocaleString("id-ID",{timeZone:i,...r})}export{o as f};

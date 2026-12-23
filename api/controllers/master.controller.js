@@ -238,6 +238,27 @@ export const getPettyCashCategories = async (req, res) => {
     const [data] = await myWaschenPool.query(
       'SELECT * FROM mst_petty_cash_category WHERE is_active = 1 ORDER BY id ASC'
     );
+    // Item turunan per kategori (Warehouse Management System) — kosong bila tabel belum ada
+    let items = [];
+    try {
+      [items] = await myWaschenPool.query(
+        `SELECT ci.category_id, i.id, i.name, COALESCE(u.symbol, u.name) AS unit
+         FROM mst_petty_cash_category_item ci
+         JOIN mst_inventory_item i ON i.id = ci.item_id AND i.is_active = 1
+         LEFT JOIN mst_unit u ON u.id = i.unit_id
+         WHERE ci.is_active = 1
+         ORDER BY i.name ASC`
+      );
+    } catch (err) {
+      if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+    }
+    const byCat = new Map();
+    for (const it of items) {
+      const k = Number(it.category_id);
+      if (!byCat.has(k)) byCat.set(k, []);
+      byCat.get(k).push({ id: it.id, name: it.name, unit: it.unit });
+    }
+    data.forEach((c) => { c.items = byCat.get(Number(c.id)) || []; });
     return res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error fetching petty cash categories:', error);

@@ -13,6 +13,8 @@ const todayStr = () => {
 const getDefaultForm = (categoryId = '') => ({
   type: 'Keluar',
   categoryId,
+  // Item turunan kategori (Warehouse Management System) — wajib bila kategori punya item
+  itemId: '',
   amount: '',
   // Uang Keluar: harga satuan × qty = total
   unitPrice: '',
@@ -44,6 +46,8 @@ export default function AddPettyCash({
     ? (qtyValid && unitPriceNum > 0 ? Math.round(Math.round(qtyNum * 100) / 100 * unitPriceNum) : 0)
     : parseRupiah(logForm.amount);
   const selectedCategory = categories.find(c => String(c.id) === String(logForm.categoryId));
+  const categoryItems = isKeluar ? (selectedCategory?.items || []) : [];
+  const selectedItem = categoryItems.find((it) => String(it.id) === String(logForm.itemId));
 
   useEffect(() => {
     axios.get('/api/masters/petty-cash-categories')
@@ -100,6 +104,10 @@ export default function AddPettyCash({
       showToast('Kategori Belum Dipilih', 'Pilih kategori pengeluaran.', 'error');
       return;
     }
+    if (categoryItems.length && !selectedItem) {
+      showToast('Item Belum Dipilih', 'Pilih barang yang dibeli.', 'error');
+      return;
+    }
     if (isKeluar && (!unitPriceNum || unitPriceNum <= 0)) {
       showToast('Harga Satuan Belum Diisi', 'Isi harga satuan dengan benar.', 'error');
       return;
@@ -126,6 +134,8 @@ export default function AddPettyCash({
       if (shiftId) fd.append('shiftId', shiftId);
       fd.append('type', logForm.type);
       fd.append('category', isKasMasuk ? 'Kas Masuk' : (selectedCategory?.label || selectedCategory?.name || ''));
+      if (!isKasMasuk && selectedCategory?.id) fd.append('categoryId', String(selectedCategory.id));
+      if (selectedItem) fd.append('itemId', String(selectedItem.id));
       fd.append('amount', String(numAmount));
       if (isKeluar) {
         fd.append('unitPrice', String(unitPriceNum));
@@ -267,7 +277,7 @@ export default function AddPettyCash({
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => setLogForm({ ...logForm, categoryId: cat.id })}
+                    onClick={() => setLogForm({ ...logForm, categoryId: cat.id, itemId: '' })}
                     className={`p-3 rounded-xl text-left transition-all cursor-pointer border ${
                       String(logForm.categoryId) === String(cat.id)
                         ? 'border-[#5f1340] bg-[#5f1340]/5 shadow-xs'
@@ -275,9 +285,30 @@ export default function AddPettyCash({
                     }`}
                   >
                     <span className="text-xs font-black text-[#313030] block leading-snug">{cat.label}</span>
+                    {cat.items?.length > 0 && (
+                      <span className="text-[10px] font-bold text-slate-400">{cat.items.length} item barang</span>
+                    )}
                   </button>
                 ))}
               </div>
+            )}
+            {categoryItems.length > 0 && (
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-bold text-slate-500">Item yang dibeli *</span>
+                <select
+                  value={logForm.itemId}
+                  onChange={(e) => setLogForm({ ...logForm, itemId: e.target.value })}
+                  className="w-full px-3 py-3 border border-[#e0e0e0] rounded-xl bg-white text-sm font-bold text-[#313030] outline-none focus:border-[#5f1340]"
+                >
+                  <option value="">Pilih item</option>
+                  {categoryItems.map((it) => (
+                    <option key={it.id} value={it.id}>{it.name}{it.unit ? ` (${it.unit})` : ''}</option>
+                  ))}
+                </select>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  Qty diisi dalam satuan item. Setelah disetujui, barang masuk ke Inventory → Barang Masuk untuk dikonfirmasi.
+                </span>
+              </label>
             )}
           </div>
           )}
@@ -302,7 +333,7 @@ export default function AddPettyCash({
                     />
                   </label>
                   <label className="min-w-0">
-                    <span className="text-[10px] font-bold text-slate-500 block mb-1">Qty</span>
+                    <span className="text-[10px] font-bold text-slate-500 block mb-1">Qty{selectedItem?.unit ? ` (${selectedItem.unit})` : ''}</span>
                     <input
                       type="text"
                       inputMode="decimal"

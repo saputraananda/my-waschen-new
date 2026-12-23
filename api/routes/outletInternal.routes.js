@@ -2,6 +2,7 @@ import express from 'express';
 import { myWaschenPool } from '../db/pool.js';
 import { getIO, emitDashboardRefresh } from '../socket.js';
 import { requireSyncToken } from './complaintInternal.routes.js';
+import { broadcastStockChanged } from '../utils/stockRealtime.js';
 
 const router = express.Router();
 
@@ -61,6 +62,18 @@ router.post('/petty-cash-updated', requireSyncToken, async (req, res) => {
     console.error('[petty-cash-updated]', err);
     return res.status(500).json({ success: false, message: 'Gagal menyiarkan perubahan petty cash' });
   }
+});
+
+/**
+ * POST /api/internal/stock-updated  { outletIds: [], kind, source }
+ * Dipanggil SuperApp (distribusi / SO Management) dan Waschen Mobile (Set stok) agar layar
+ * Inventory POS langsung memuat ulang stok & Barang Masuk.
+ */
+router.post('/stock-updated', requireSyncToken, (req, res) => {
+  const ids = Array.isArray(req.body?.outletIds) ? req.body.outletIds : [req.body?.outletId];
+  const source = ['superapp', 'mobile'].includes(req.body?.source) ? req.body.source : 'superapp';
+  broadcastStockChanged(ids, { kind: req.body?.kind === 'incoming' ? 'incoming' : 'stock', source });
+  return res.json({ success: true });
 });
 
 export default router;

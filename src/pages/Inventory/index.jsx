@@ -6,9 +6,9 @@ import { useAppDialog } from '../../context/AppDialogContext.jsx';
 import StockDashboard from './components/StockDashboard';
 import InventoryLogs from './components/InventoryLogs';
 import ServiceBomEditor from './components/ServiceBomEditor';
-import { Package, ClipboardList, Link2 } from 'lucide-react';
-import { isHqUser } from '../../utils/authSession.js';
-import { toDateInputValue } from '../../utils/FilterDate.js';
+import IncomingGoods from './components/IncomingGoods';
+import { Package, ClipboardList, Link2, Truck } from 'lucide-react';
+import { getSocket } from '../../utils/socket.js';
 
 export default function InventoryPage() {
   const navigate = useNavigate();
@@ -28,8 +28,7 @@ export default function InventoryPage() {
   const [items, setItems] = useState([]);
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [usageDate, setUsageDate] = useState(toDateInputValue());
-  const isAdmin = isHqUser();
+  const [incomingPending, setIncomingPending] = useState(0);
   const ensuredOutletsRef = useRef(new Set()); // sinkronisasi baris stok cukup sekali per outlet per sesi halaman
   const stockSeqRef = useRef(0); // hanya respons stok terbaru yang boleh mengisi tabel
 
@@ -59,7 +58,7 @@ export default function InventoryPage() {
       .catch(() => {});
   }, [navigate]);
 
-  const fetchStock = useCallback(async (outletId = activeOutletId, dateYmd = usageDate, opts = {}) => {
+  const fetchStock = useCallback(async (outletId = activeOutletId, opts = {}) => {
     if (!outletId || outletId === 'Semua') {
       setStockRows([]);
       setStockMeta({ total: 0, lowStockCount: 0 });
@@ -75,7 +74,7 @@ export default function InventoryPage() {
           .catch(() => {});
       }
       const res = await axios.get('/api/inventory/stock', {
-        params: { outlet_id: outletId, usage_date: dateYmd }
+        params: { outlet_id: outletId }
       });
       // Respons lama (outlet/tanggal sudah diganti) tidak boleh menimpa data yang lebih baru
       if (seq !== stockSeqRef.current) return;
@@ -96,7 +95,7 @@ export default function InventoryPage() {
     } finally {
       if (!silent && seq === stockSeqRef.current) setLoading(false);
     }
-  }, [activeOutletId, usageDate, showAlert]);
+  }, [activeOutletId, showAlert]);
 
   const fetchLogs = useCallback(async (outletId = activeOutletId) => {
     try {
@@ -115,11 +114,11 @@ export default function InventoryPage() {
   const refreshStockQuiet = useCallback(async () => {
     const y = window.scrollY;
     await Promise.all([
-      fetchStock(activeOutletId, usageDate, { silent: true }),
+      fetchStock(activeOutletId, { silent: true }),
       fetchLogs(activeOutletId)
     ]);
     requestAnimationFrame(() => window.scrollTo(0, y));
-  }, [fetchStock, fetchLogs, activeOutletId, usageDate]);
+  }, [fetchStock, fetchLogs, activeOutletId]);
 
   const fetchItems = useCallback(async () => {
     try {
@@ -132,9 +131,37 @@ export default function InventoryPage() {
 
   useEffect(() => {
     if (!activeOutletId) return;
-    fetchStock(activeOutletId, usageDate);
+    fetchStock(activeOutletId);
     fetchLogs(activeOutletId);
-  }, [activeOutletId, usageDate, fetchStock, fetchLogs]);
+  }, [activeOutletId, fetchStock, fetchLogs]);
+
+  // Badge Barang Masuk (kiriman Warehouse / petty cash yang belum di-Approve)
+  const fetchPending = useCallback(() => {
+    if (!activeOutletId || activeOutletId === 'Semua') { setIncomingPending(0); return; }
+    axios.get('/api/inventory/incoming', { params: { outlet_id: activeOutletId, status: 'Dikirim' } })
+      .then((res) => setIncomingPending(res.data?.pending || 0))
+      .catch(() => {});
+  }, [activeOutletId]);
+  useEffect(() => { fetchPending(); }, [fetchPending]);
+
+  // Realtime: stok / Barang Masuk berubah dari SuperApp, Waschen Mobile, atau layar POS lain
+  useEffect(() => {
+    if (!activeOutletId || activeOutletId === 'Semua') return undefined;
+    const socket = getSocket();
+    let timer = null;
+    const onChange = (p) => {
+      if (p?.outletId && String(p.outletId) !== String(activeOutletId)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { refreshStockQuiet(); fetchPending(); }, 300);
+    };
+    socket.on('stock:updated', onChange);
+    socket.on('petty-cash:updated', onChange);
+    return () => {
+      clearTimeout(timer);
+      socket.off('stock:updated', onChange);
+      socket.off('petty-cash:updated', onChange);
+    };
+  }, [activeOutletId, refreshStockQuiet, fetchPending]);
 
   useEffect(() => {
     if (activeTab === 'bom') fetchItems();
@@ -143,6 +170,7 @@ export default function InventoryPage() {
 
   const tabs = [
     { id: 'stock', label: 'Stok Outlet', icon: Package },
+    { id: 'incoming', label: 'Barang Masuk', icon: Truck, badge: incomingPending },
     { id: 'logs', label: 'Riwayat Mutasi', icon: ClipboardList },
     { id: 'bom', label: 'BOM Layanan', icon: Link2 }
   ];
@@ -183,6 +211,12 @@ export default function InventoryPage() {
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-black ${
+                      activeTab === tab.id ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-700'}`}>
+                      {tab.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -196,10 +230,16 @@ export default function InventoryPage() {
             loading={loading}
             activeOutletId={activeOutletId}
             activeOutletName={activeOutletName}
-            usageDate={usageDate}
-            onUsageDateChange={setUsageDate}
-            isAdmin={isAdmin}
             onRefresh={refreshStockQuiet}
+          />
+        )}
+
+        {activeTab === 'incoming' && (
+          <IncomingGoods
+            activeOutletId={activeOutletId}
+            activeOutletName={activeOutletName}
+            onPendingChange={setIncomingPending}
+            onReceived={refreshStockQuiet}
           />
         )}
 
