@@ -259,12 +259,6 @@ export function getActiveDropPointOutlets() {
   return getDropPointOutlets().filter((dp) => dp.active !== false);
 }
 
-/** Menu Distribusi Drop Point: Manajemen (jika ada drop point), atau staf yang sedang bertugas di outlet Drop Point. */
-export function canUseDropPointDistribution() {
-  if (localStorage.getItem('companyId') === '1') return getDropPointOutlets().length > 0;
-  return isDropPointOutletActive();
-}
-
 /** True bila id outlet tertentu adalah outlet Drop Point (aktif maupun tidak). */
 export function isDropPointOutletId(outletId) {
   return getDropPointOutlets().some((dp) => String(dp.id) === String(outletId));

@@ -13,7 +13,7 @@ export function fmtAssignedAt(v) {
   return d.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Badge kecil di baris item: item dikerjakan di outlet lain (Distribusi Drop Point). */
+/** Badge kecil di baris item: item dikerjakan di outlet lain (Distribusi Nota). */
 export function ProductionOutletBadge({ it }) {
   if (!it.productionOutletId) return null;
   return (

@@ -11,6 +11,7 @@ import { extractOrderNo } from '../../../utils/extractOrderNo.js';
 import { burnQcPhoto, buildQcPhotoLines } from '../../../utils/qcPhotoStamp.js';
 import { customerPickLabel } from '../../../utils/customerPickLabel.js';
 import { useAppDialog } from '../../../context/AppDialogContext.jsx';
+import PinVerifyModal from '../../Shift/PinVerifyModal.jsx';
 
 const MAX_PHOTOS = Infinity; // jumlah foto QC tidak dibatasi
 const QC_PAGE_SIZE = 10;
@@ -230,8 +231,70 @@ function downloadQcPhotos(photos) {
   });
 }
 
-function QcSheet({ target, onClose, onSaved }) {
+const fmtKg = (n) => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+
+/** Berat diterima (QC Penerimaan kiloan) dibanding berat di nota. */
+function ReceiveKgField({ item, value, onChange }) {
+  const notaKg = Number(item?.qty) || 0;
+  const text = String(value || '').trim().replace(',', '.');
+  const kg = text === '' ? null : Number(text);
+  const gap = kg != null && Number.isFinite(kg) ? Math.round((kg - notaKg) * 100) / 100 : null;
+  return (
+    <div>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Berat diterima (kg)</p>
+      <div className="flex items-center gap-2">
+        <input
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, '').slice(0, 7))}
+          placeholder={`Contoh : ${fmtKg(notaKg)}`}
+          className="flex-1 min-w-0 h-11 text-base font-extrabold text-slate-800 bg-[#f8f8f8] border border-[#e0e0e0] rounded-xl px-3 outline-none focus:border-[#5f1340]/50 focus:bg-white"
+        />
+        <span className="shrink-0 text-xs font-bold text-slate-500">Nota: {fmtKg(notaKg)} kg</span>
+      </div>
+      {gap != null && (
+        <p className={`mt-1.5 text-[11px] font-extrabold ${gap === 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+          {gap === 0 ? 'Sesuai berat nota' : `Selisih ${gap > 0 ? '+' : ''}${fmtKg(gap)} kg dari nota`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Pembanding jumlah pcs QC Frontliner outlet pengirim vs hitungan penerimaan. */
+function ReceiveBagCompare({ refBags, bags, fromName }) {
+  const refTotal = refBags.reduce((s, b) => s + (Number(b.qty_pcs) || 0), 0);
+  const total = bags.reduce((s, b) => s + (Number(b.qty) || 0), 0);
+  return (
+    <div className="mb-2 rounded-xl border border-[#e0e0e0] bg-[#f8f8f8] px-3 py-2 text-[11px] text-slate-600">
+      <p className="font-extrabold text-slate-700">
+        QC Frontliner{fromName ? ` ${fromName}` : ''}: {refTotal} pcs
+        {refBags.length > 1 && <span className="font-semibold text-slate-500"> ({refBags.map((b) => `P${b.bag_no}: ${b.qty_pcs}`).join(', ')})</span>}
+      </p>
+      {total > 0 && (
+        <p className={`mt-0.5 font-extrabold ${total === refTotal ? 'text-emerald-700' : 'text-amber-700'}`}>
+          Dihitung: {total} pcs · {total === refTotal ? 'sesuai' : `selisih ${total - refTotal > 0 ? '+' : ''}${total - refTotal} pcs`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Form QC. `receive` terisi = dipakai menu Distribusi Nota (tab Terima):
+ *   kind 'frontliner' → QC Penerimaan digabung QC Frontliner (item belum QC Frontliner);
+ *   kind 'qc'         → QC Penerimaan saja (sudah QC Frontliner di outlet pengirim).
+ * receive = { kind, dist, fromName, url, cfg }
+ */
+export function QcSheet({ target, onClose, onSaved, receive = null }) {
   const { txn, item, stage } = target;
+  const receiveQc = receive?.kind === 'qc';
+  // QC Akhir: barang kembali ke outlet nota setelah packing di outlet pengerja
+  const receiveFinal = receive?.kind === 'akhir';
+  // Semua foto saat Terima (termasuk QC Frontliner gabungan) dicap "Tanda Terima"
+  const photoStage = receiveFinal ? 'receive_final' : receive ? 'receive' : stage;
+  const [kgReceived, setKgReceived] = useState('');
+  const [refBags, setRefBags] = useState([]);
   const handover = stage === 'handover';
   const kiloan = isKiloan(item);
   const [qcStatus, setQcStatus] = useState('aman');
@@ -243,19 +306,20 @@ function QcSheet({ target, onClose, onSaved }) {
   const [kgMaster, setKgMaster] = useState([]);
   const [photos, setPhotos] = useState([]);
   // QC Frontliner berbagi galeri dengan Foto Item nota: terisi otomatis, bisa dibuang/ditambah
-  const shareItemPhotos = stage === 'frontliner';
+  const shareItemPhotos = stage === 'frontliner' && !receiveQc && !receiveFinal;
   const [itemPhotos, setItemPhotos] = useState([]);
   const [removedItemPhotoIds, setRemovedItemPhotoIds] = useState([]);
   const [itemPhotosLoading, setItemPhotosLoading] = useState(shareItemPhotos);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [receivePinOpen, setReceivePinOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const photosRef = useRef([]);
   photosRef.current = photos;
 
-  const needBags = kiloan && stage === 'frontliner';
+  const needBags = kiloan && stage === 'frontliner' && !receiveFinal;
   // Kiloan: setrika sudah ditentukan paket layanan, jangan tanya lagi di QC.
-  const askIroning = stage === 'frontliner' && !kiloan;
+  const askIroning = stage === 'frontliner' && !kiloan && !receiveQc && !receiveFinal;
 
   useEffect(() => () => {
     photosRef.current.forEach((p) => URL.revokeObjectURL(p.preview));
@@ -293,6 +357,8 @@ function QcSheet({ target, onClose, onSaved }) {
       .then((res) => {
         const prev = Array.isArray(res.data?.data) ? res.data.data : [];
         if (cancelled || !prev.length) return;
+        // QC Penerimaan: rincian QC Frontliner outlet pengirim jadi pembanding, form dihitung ulang
+        if (receiveQc) { setRefBags(prev); return; }
         setBags(prev.map((b) => ({
           qty: Number(b.qty_pcs) > 0 ? String(b.qty_pcs) : '',
           kg: Object.fromEntries(b.items.filter((k) => k.item_kg_id).map((k) => [k.item_kg_id, String(k.qty_pcs)])),
@@ -302,14 +368,14 @@ function QcSheet({ target, onClose, onSaved }) {
       })
       .catch(() => { /* tanpa rincian lama: form kosong seperti biasa */ });
     return () => { cancelled = true; };
-  }, [needBags, item?.id]);
+  }, [needBags, item?.id, receiveQc]);
 
   const addPhoto = async (file, { alreadyStamped = false } = {}) => {
     if (!file || photos.length >= MAX_PHOTOS) return;
     setBusy(true);
     setError('');
     try {
-      const stamped = alreadyStamped ? file : await burnQcPhoto(file, { orderNo: txn.order_no, stage, ...QC_PHOTO });
+      const stamped = alreadyStamped ? file : await burnQcPhoto(file, { orderNo: txn.order_no, stage: photoStage, ...QC_PHOTO });
       setPhotos((prev) => [...prev, { file: stamped, preview: URL.createObjectURL(stamped) }]);
     } catch {
       setError('Gagal memproses foto.');
@@ -328,7 +394,7 @@ function QcSheet({ target, onClose, onSaved }) {
       setError('Foto Item masih dimuat, tunggu sebentar.');
       return;
     }
-    if (photoCount === 0) {
+    if (!receive && photoCount === 0) {
       setError(handover ? 'Serah terima wajib minimal 1 foto.' : 'QC wajib minimal 1 foto.');
       return;
     }
@@ -350,37 +416,13 @@ function QcSheet({ target, onClose, onSaved }) {
         return;
       }
     }
+    if (receive) {
+      await submitReceive();
+      return;
+    }
     setBusy(true);
     try {
-      const fd = new FormData();
-      fd.append('transaction_detail_id', String(item.id));
-      fd.append('stage', stage);
-      fd.append('qc_status', qcStatus);
-      fd.append('qc_decision', handover || qcStatus === 'aman' ? 'lanjut' : decision);
-      if (notes.trim()) fd.append('notes', notes.trim());
-      fd.append('wa_contacted', stage === 'frontliner' && waContacted ? '1' : '0');
-      if (askIroning) fd.append('requires_ironing', requiresIroning ? '1' : '0');
-      if (needBags) {
-        // Plastik yang dikosongkan tidak dikirim (rincian plastik Frontliner opsional)
-        const filledBags = bags
-          .map((b, i) => ({ bag_no: i + 1, qty_pcs: Number(b.qty) }))
-          .filter((b) => b.qty_pcs > 0);
-        if (filledBags.length) fd.append('bags', JSON.stringify(filledBags));
-        const kgItems = bags.flatMap((b, i) => [
-          ...Object.entries(b.kg)
-            .filter(([, q]) => Number(q) > 0)
-            .map(([id, q]) => ({ bag_no: i + 1, item_kg_id: Number(id), qty_pcs: Number(q) })),
-          ...b.others
-            .filter((o) => Number(o.qty) > 0)
-            .map((o) => ({ bag_no: i + 1, item_name: o.name.trim(), qty_pcs: Number(o.qty) }))
-        ]);
-        if (kgItems.length) fd.append('kg_items', JSON.stringify(kgItems));
-      }
-      photos.forEach((p) => fd.append('photos', p.file, p.file.name));
-      if (shareItemPhotos) {
-        fd.append('item_photo_ids', JSON.stringify(itemPhotos.map((p) => p.id)));
-        if (removedItemPhotoIds.length) fd.append('removed_item_photo_ids', JSON.stringify(removedItemPhotoIds));
-      }
+      const fd = buildQcForm();
       const res = await axios.post('/api/qc/submit', fd, authCfg());
       const sync = res.data?.itemPhotos;
       const syncNote = sync?.error
@@ -396,20 +438,131 @@ function QcSheet({ target, onClose, onSaved }) {
     }
   };
 
+  /** Plastik terisi + rincian jenis pakaian (plastik kosong tidak dikirim). */
+  const bagPayload = () => {
+    if (!needBags) return { filledBags: [], kgItems: [] };
+    const filledBags = bags
+      .map((b, i) => ({ bag_no: i + 1, qty_pcs: Number(b.qty) }))
+      .filter((b) => b.qty_pcs > 0);
+    const kgItems = bags.flatMap((b, i) => [
+      ...Object.entries(b.kg)
+        .filter(([, q]) => Number(q) > 0)
+        .map(([id, q]) => ({ bag_no: i + 1, item_kg_id: Number(id), qty_pcs: Number(q) })),
+      ...b.others
+        .filter((o) => Number(o.qty) > 0)
+        .map((o) => ({ bag_no: i + 1, item_name: o.name.trim(), qty_pcs: Number(o.qty) }))
+    ]);
+    return { filledBags, kgItems };
+  };
+
+  const buildQcForm = () => {
+    const fd = new FormData();
+    fd.append('transaction_detail_id', String(item.id));
+    fd.append('stage', stage);
+    fd.append('qc_status', qcStatus);
+    fd.append('qc_decision', handover || qcStatus === 'aman' ? 'lanjut' : decision);
+    if (notes.trim()) fd.append('notes', notes.trim());
+    fd.append('wa_contacted', stage === 'frontliner' && waContacted ? '1' : '0');
+    if (askIroning) fd.append('requires_ironing', requiresIroning ? '1' : '0');
+    if (needBags) {
+      // Plastik yang dikosongkan tidak dikirim (rincian plastik Frontliner opsional)
+      const { filledBags, kgItems } = bagPayload();
+      if (filledBags.length) fd.append('bags', JSON.stringify(filledBags));
+      if (kgItems.length) fd.append('kg_items', JSON.stringify(kgItems));
+    }
+    photos.forEach((p) => fd.append('photos', p.file, p.file.name));
+    if (shareItemPhotos) {
+      fd.append('item_photo_ids', JSON.stringify(itemPhotos.map((p) => p.id)));
+      if (removedItemPhotoIds.length) fd.append('removed_item_photo_ids', JSON.stringify(removedItemPhotoIds));
+    }
+    return fd;
+  };
+
+  /**
+   * Terima kiriman Distribusi Nota. Isian QC kosong → diterima tanpa QC (QC Frontliner, bila belum,
+   * tetap menunggu di menu QC). Terisi → QC Penerimaan; kind 'frontliner' disimpan sebagai QC
+   * Frontliner (Waschen Mobile) lalu dicatat di kiriman. Temuan → item di-hold menunggu pengirim.
+   */
+  const submitReceive = async () => {
+    const kgText = String(kgReceived || '').trim().replace(',', '.');
+    const kgVal = kgText === '' ? null : Number(kgText);
+    if (kgVal != null && !(kgVal >= 0)) {
+      setError('Berat diterima tidak valid.');
+      return;
+    }
+    // Foto baru saat diterima = tanda terima (Foto Item lama dari nota tidak dihitung)
+    if (photos.length === 0) {
+      setError('Ambil minimal 1 foto barang sebagai tanda terima.');
+      return;
+    }
+    // Terima wajib PIN: pemilik PIN tercatat sebagai penerima
+    setError('');
+    setReceivePinOpen(true);
+  };
+
+  const doReceive = async (pin) => {
+    setReceivePinOpen(false);
+    const { filledBags, kgItems } = bagPayload();
+    const kgText = String(kgReceived || '').trim().replace(',', '.');
+    const kgVal = kgText === '' ? null : Number(kgText);
+    const temuan = qcStatus === 'temuan';
+    const hasQc = temuan || Boolean(notes.trim()) || photos.length > 0 || filledBags.length > 0 || kgItems.length > 0 || kgVal != null;
+    setBusy(true);
+    try {
+      let progressId = null;
+      if (hasQc && receive.kind === 'frontliner') {
+        const fd = buildQcForm();
+        fd.set('qc_decision', 'lanjut');
+        const qc = await axios.post('/api/qc/submit', fd, authCfg());
+        progressId = Number(qc.data?.data?.progress_id) || null;
+      }
+      const rf = new FormData();
+      rf.append('distId', String(receive.dist.id));
+      rf.append('pin', pin);
+      if (hasQc) {
+        rf.append('qc_status', qcStatus);
+        if (notes.trim()) rf.append('notes', notes.trim());
+        if (kgVal != null) rf.append('kg_received', String(kgVal));
+        if (filledBags.length) rf.append('bags', JSON.stringify(filledBags));
+        if (kgItems.length) rf.append('kg_items', JSON.stringify(kgItems));
+        if (progressId) rf.append('progress_id', String(progressId));
+        if (receiveFinal && temuan) rf.append('decision', decision === 'packing' ? 'packing' : 'lanjut');
+        photos.forEach((p) => rf.append('photos', p.file, p.file.name));
+      }
+      const res = await axios.post(receive.url, rf, receive.cfg());
+      onSaved(res.data?.message || 'Item diterima');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Gagal menerima item');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[120] bg-[#313030]/60 flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-lg max-h-[min(92dvh,760px)] overflow-y-auto rounded-3xl border border-[#e0e0e0] shadow-2xl">
-        <div className="sticky top-0 z-20 bg-white border-b border-[#e0e0e0] px-4 sm:px-5 py-4 flex items-start justify-between gap-3">
+      {receivePinOpen && (
+        <PinVerifyModal
+          outletId={receive?.outletId}
+          mode="pin"
+          title="PIN Penerima"
+          description={`${item.service_name} (${txn.order_no}). Masukkan PIN karyawan yang menerima barang.`}
+          submitLabel={receiveFinal ? 'Simpan QC Akhir' : 'Terima'}
+          onCancel={() => setReceivePinOpen(false)}
+          onVerified={({ pin }) => doReceive(pin)}
+        />
+      )}
+      <div className="bg-white w-full max-w-lg max-h-[min(92dvh,760px)] flex flex-col overflow-hidden rounded-3xl border border-[#e0e0e0] shadow-2xl">
+        <div className="shrink-0 bg-white border-b border-[#e0e0e0] px-4 sm:px-5 py-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-sm font-black text-[#313030] break-words">{handover ? 'Serah Terima' : 'QC'} — {item.service_name}</h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">{txn.order_no} · {Number(item.qty)} {item.unit}</p>
+            <h2 className="text-sm font-black text-[#313030] break-words">{receiveFinal ? 'QC Akhir' : receive ? 'Terima' : handover ? 'Serah Terima' : 'QC'} — {item.service_name}</h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">{txn.order_no} · {Number(item.qty).toLocaleString('id-ID')} {item.unit}{receive?.fromName ? ` · dari ${receive.fromName}` : ''}</p>
           </div>
-          <button type="button" onClick={onClose} className="w-8 h-8 rounded-xl border border-[#e0e0e0] grid place-items-center">
+          <button type="button" onClick={onClose} aria-label="Tutup" className="w-8 h-8 shrink-0 rounded-xl border border-[#e0e0e0] grid place-items-center">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar overscroll-contain p-4 sm:p-5 space-y-4">
           {/* Catatan per item dari frontliner saat nota dibuat (condition_notes) */}
           {String(item.condition_notes || '').trim() && String(item.condition_notes).trim() !== '-' && (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5">
@@ -425,12 +578,21 @@ function QcSheet({ target, onClose, onSaved }) {
             </div>
           )}
 
+          {receive && kiloan && !receiveFinal && (
+            <ReceiveKgField item={item} value={kgReceived} onChange={setKgReceived} />
+          )}
+
           {needBags && (
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Rincian Plastik — {STAGE_LABEL[stage] || stage}</p>
-              <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
-                Opsional — jumlah plastik & rincian jenis pakaian boleh dikosongkan (dihitung Tim Cuci).
-              </p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Rincian Plastik{receive ? '' : ` — ${STAGE_LABEL[stage] || stage}`}</p>
+              {!receive && (
+                <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
+                  Opsional — jumlah plastik & rincian jenis pakaian boleh dikosongkan (dihitung Tim Cuci).
+                </p>
+              )}
+              {receiveQc && refBags.length > 0 && (
+                <ReceiveBagCompare refBags={refBags} bags={bags} fromName={receive.fromName} />
+              )}
               {rincianPrefilled && (
                 <p className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5 leading-snug mb-2">
                   Rincian QC Frontliner sebelumnya sudah dimuat — cek & ubah bila perlu.
@@ -460,7 +622,7 @@ function QcSheet({ target, onClose, onSaved }) {
                       </div>
                       <details className="group sm:ml-[78px] rounded-xl border border-dashed border-[#5f1340]/30 bg-[#5f1340]/[0.03] overflow-hidden">
                         <summary className="list-none cursor-pointer px-3 py-2 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-extrabold text-[#5f1340]">Rinci jenis pakaian (opsional)</span>
+                          <span className="text-[11px] font-extrabold text-[#5f1340]">Rinci jenis pakaian{receive ? '' : ' (opsional)'}</span>
                           <span className="flex items-center gap-1.5 text-[10.5px] font-extrabold">
                             {kgSum > 0 && (
                               <span className={kgMatch ? 'text-emerald-600' : 'text-amber-600'}>
@@ -548,7 +710,7 @@ function QcSheet({ target, onClose, onSaved }) {
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">{handover ? 'Kondisi serah terima' : 'Hasil QC'}</p>
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => { setQcStatus('aman'); setDecision('lanjut'); }} className={`py-3 rounded-2xl text-xs font-black border ${qcStatus === 'aman' ? 'bg-emerald-50 text-emerald-700 border-emerald-300' : 'bg-[#f8f8f8] border-[#e0e0e0] text-slate-500'}`}>Aman</button>
-              <button type="button" onClick={() => { setQcStatus('temuan'); setDecision(handover || stage === 'frontliner' ? 'lanjut' : 'kembali'); }} className={`py-3 rounded-2xl text-xs font-black border ${qcStatus === 'temuan' ? 'bg-red-50 text-red-700 border-red-300' : 'bg-[#f8f8f8] border-[#e0e0e0] text-slate-500'}`}>Temuan</button>
+              <button type="button" onClick={() => { setQcStatus('temuan'); setDecision(receiveFinal ? 'packing' : handover || stage === 'frontliner' ? 'lanjut' : 'kembali'); }} className={`py-3 rounded-2xl text-xs font-black border ${qcStatus === 'temuan' ? 'bg-red-50 text-red-700 border-red-300' : 'bg-[#f8f8f8] border-[#e0e0e0] text-slate-500'}`}>Temuan</button>
             </div>
           </div>
 
@@ -567,9 +729,14 @@ function QcSheet({ target, onClose, onSaved }) {
 
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              {handover ? 'Foto bukti diantar (wajib)' : qcStatus === 'temuan' ? 'Foto temuan (wajib)' : 'Foto (wajib)'}{photoCount ? ` · ${photoCount} foto` : ''}
+              {handover ? 'Foto bukti diantar (wajib)' : receive ? (qcStatus === 'temuan' ? 'Foto tanda terima & temuan (wajib)' : 'Foto tanda terima (wajib)') : qcStatus === 'temuan' ? 'Foto temuan (wajib)' : 'Foto (wajib)'}{photoCount ? ` · ${photoCount} foto` : ''}
             </p>
-            {shareItemPhotos && (
+            {receive && (
+              <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
+                Foto barang saat diterima, minimal 1. Foto otomatis dicap "Tanda Terima".
+              </p>
+            )}
+            {shareItemPhotos && !receive && (
               <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
                 {itemPhotosLoading
                   ? 'Memuat Foto Item dari nota…'
@@ -614,7 +781,7 @@ function QcSheet({ target, onClose, onSaved }) {
             )}
           </div>
 
-          {qcStatus === 'temuan' && !handover && stage === 'frontliner' && txn.customer_phone && (
+          {qcStatus === 'temuan' && !handover && !receive && stage === 'frontliner' && txn.customer_phone && (
             <button
               type="button"
               onClick={() => {
@@ -638,7 +805,22 @@ function QcSheet({ target, onClose, onSaved }) {
             </button>
           )}
 
-          {qcStatus === 'temuan' && !handover && (
+          {qcStatus === 'temuan' && receiveFinal && (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setDecision('packing')} className={`py-2.5 px-2 rounded-xl text-xs font-black border leading-tight ${decision === 'packing' ? 'bg-amber-50 text-amber-800 border-amber-300' : 'border-[#e0e0e0]'}`}>
+                Kembalikan ke packing{receive.fromName ? ` ${receive.fromName}` : ''}
+              </button>
+              <button type="button" onClick={() => setDecision('lanjut')} className={`py-2.5 rounded-xl text-xs font-black border ${decision === 'lanjut' ? 'bg-[#5f1340] text-white border-[#5f1340]' : 'border-[#e0e0e0]'}`}>Lanjut + catatan</button>
+            </div>
+          )}
+
+          {qcStatus === 'temuan' && receive && !receiveFinal && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+              Item di-hold sampai {receive.fromName || 'outlet pengirim'} memilih Lanjutkan atau Tarik kembali.
+            </p>
+          )}
+
+          {qcStatus === 'temuan' && !handover && !receive && (
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setDecision(stage === 'frontliner' ? 'hold' : 'kembali')} className={`py-2.5 px-2 rounded-xl text-xs font-black border leading-tight ${decision !== 'lanjut' ? 'bg-amber-50 text-amber-800 border-amber-300' : 'border-[#e0e0e0]'}`}>
                 {stage === 'frontliner' ? 'Hold' : 'Kembalikan ke packing'}
@@ -651,6 +833,9 @@ function QcSheet({ target, onClose, onSaved }) {
             <p className="text-xs text-slate-500">Temuan tetap menandai item selesai. Foto bukti tetap wajib.</p>
           )}
 
+        </div>
+
+        <div className="shrink-0 border-t border-[#f0f0f0] bg-white px-4 sm:px-5 py-3 space-y-2">
           {error && <p className="text-xs font-bold text-red-600">{error}</p>}
 
           <button
@@ -660,7 +845,7 @@ function QcSheet({ target, onClose, onSaved }) {
             className="w-full py-3 rounded-2xl bg-[#5f1340] text-white text-sm font-black disabled:opacity-60 flex items-center justify-center gap-2"
           >
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {handover ? 'Tandai selesai' : 'Simpan QC'}
+            {receiveFinal && qcStatus === 'temuan' && decision === 'packing' ? 'Kembalikan ke packing' : receive ? 'Terima' : handover ? 'Tandai selesai' : 'Simpan QC'}
           </button>
         </div>
       </div>
@@ -668,7 +853,7 @@ function QcSheet({ target, onClose, onSaved }) {
       <QcCameraModal
         open={cameraOpen}
         title={handover ? 'Ambil Foto Serah Terima' : 'Ambil Foto QC'}
-        buildOverlayLines={(date) => buildQcPhotoLines({ orderNo: txn.order_no, stage, date })}
+        buildOverlayLines={(date) => buildQcPhotoLines({ orderNo: txn.order_no, stage: photoStage, date })}
         jpegQuality={QC_PHOTO.quality}
         maxEdge={QC_PHOTO.maxEdge}
         onCapture={(file) => { setCameraOpen(false); addPhoto(file, { alreadyStamped: true }); }}

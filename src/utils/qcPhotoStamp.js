@@ -5,7 +5,9 @@ const STAGE_PROCESS_LABEL = {
   payment: 'Bukti Bayar',
   item_photo: 'Foto Item',
   delete_request: 'Lampiran Hapus Nota',
-  refund_request: 'Bukti Refund'
+  refund_request: 'Bukti Refund',
+  receive: 'Tanda Terima',
+  receive_final: 'Tanda Terima · QC Akhir'
 };
 
 function formatPhotoTimestampWib(date = new Date()) {

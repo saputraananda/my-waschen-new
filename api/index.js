@@ -25,7 +25,7 @@ import outletInternalRoutes from './routes/outletInternal.routes.js';
 import deleteRequestInternalRoutes from './routes/deleteRequestInternal.routes.js';
 import refundApprovalInternalRoutes from './routes/refundApprovalInternal.routes.js';
 import membershipInternalRoutes from './routes/membershipInternal.routes.js';
-import dropPointRoutes from './routes/dropPoint.routes.js';
+import noteDistributionRoutes from './routes/noteDistribution.routes.js';
 import { getBaseUploadDir, getUploadUrlPrefix, uploadPaymentReceipt, verifyUploadContents, buildUploadPublicUrl, safeUnlinkUploadUrl } from './middleware/upload.js';
 import { requirePosAuth } from './middleware/requireAuth.js';
 import { safeErrorMessage } from './middleware/safeErrorMessage.js';
@@ -107,6 +107,6 @@ app.use('/api/printer-settings', printerRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/qc', qcRoutes);
 app.use('/api/complaints', complaintRoutes);
-app.use('/api/drop-point', dropPointRoutes);
+app.use('/api/distribusi-nota', noteDistributionRoutes);
 
 export default app;

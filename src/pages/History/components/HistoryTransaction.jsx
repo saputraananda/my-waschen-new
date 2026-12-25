@@ -85,8 +85,8 @@ export default function HistoryTransaction({
     setViewModeState(mode);
     try { localStorage.setItem('riwayatViewMode', mode); } catch { /* abaikan */ }
   };
-  // Default Outstanding (belum bayar); tombol: Outstanding | DP | Lunas | Semua (= enum payment_status)
-  const [paymentFilter, setPaymentFilter] = useRememberedState('riwayat.payment', 'Outstanding');
+  // Default Semua; tombol: Outstanding | DP | Lunas | Semua (= enum payment_status)
+  const [paymentFilter, setPaymentFilter] = useRememberedState('riwayat.payment', 'Semua');
   const [activeFilterTab, setActiveFilterTab] = useRememberedState('riwayat.queueTab', 'Semua'); // Kategori antrean nota (NOTA_QUEUE_TABS)
   const [selectedBranchFilter, setSelectedBranchFilter] = useRememberedState('riwayat.branch', () => localStorage.getItem('activeOutletName') || 'Semua');
   // Default semua periode; daftar tetap ringan karena diambil per halaman dari server.
@@ -799,7 +799,7 @@ export default function HistoryTransaction({
             </div>
           </div>
 
-          {(dateMode !== 'all' || paymentFilter !== 'Outstanding' || selectedBranchFilter !== (localStorage.getItem('activeOutletName') || 'Semua') || activeFilterTab !== 'Semua' || searchQuery) && (
+          {(dateMode !== 'all' || paymentFilter !== 'Semua' || selectedBranchFilter !== (localStorage.getItem('activeOutletName') || 'Semua') || activeFilterTab !== 'Semua' || searchQuery) && (
             <button
               type="button"
               onClick={() => {
@@ -807,7 +807,7 @@ export default function HistoryTransaction({
                 setRangeStart('');
                 setRangeEnd('');
                 setCutoffMonth(getCutoffMonthKey());
-                setPaymentFilter('Outstanding');
+                setPaymentFilter('Semua');
                 setSelectedBranchFilter(localStorage.getItem('activeOutletName') || 'Semua');
                 setActiveFilterTab('Semua');
                 setSearchQuery('');

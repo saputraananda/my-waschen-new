@@ -31,7 +31,7 @@ function isShiftFreePath(pathname) {
 /**
  * Request ubah data yang tetap boleh tanpa shift:
  * login/shift (buka, PIN, lanjut, tutup), Setoran Tunai (diunggah setelah close shift),
- * link nota digital (hanya berbagi), pengaturan printer, Distribusi Drop Point (outlet tanpa shift).
+ * link nota digital (hanya berbagi), pengaturan printer, Distribusi Nota (outlet tanpa shift).
  */
 const VIEW_ONLY_ALLOWED_WRITES = [
   /^\/api\/auth\//,
@@ -39,7 +39,7 @@ const VIEW_ONLY_ALLOWED_WRITES = [
   /^\/api\/deposit-report(\/|$)/,
   /^\/api\/transactions\/[^/]+\/digital-nota-access$/,
   /^\/api\/printer-settings$/,
-  /^\/api\/drop-point(\/|$)/,
+  /^\/api\/distribusi-nota(\/|$)/,
 ];
 
 export const VIEW_ONLY_MESSAGE = 'Shift belum dibuka. Halaman ini hanya bisa dilihat — buka shift untuk melakukan aksi.';

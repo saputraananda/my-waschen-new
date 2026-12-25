@@ -76,4 +76,17 @@ router.post('/stock-updated', requireSyncToken, (req, res) => {
   return res.json({ success: true });
 });
 
+/**
+ * POST /api/internal/distribution-updated  { outletIds: [] }
+ * Dipanggil Waschen Mobile setelah QC / keputusan hold, agar halaman Distribusi Nota POS di outlet
+ * nota & outlet pengerja langsung memuat ulang (mis. item selesai packing → Siap kembali).
+ */
+router.post('/distribution-updated', requireSyncToken, (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.outletIds) ? req.body.outletIds : [])
+    .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 10);
+  const io = getIO();
+  if (io && ids.length) io.emit('distribution:updated', { outletIds: ids, source: 'mobile', at: new Date().toISOString() });
+  return res.json({ success: true });
+});
+
 export default router;

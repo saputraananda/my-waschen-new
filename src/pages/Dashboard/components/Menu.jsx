@@ -1,6 +1,5 @@
 import React from 'react';
 import { useShiftOptional } from '../../../context/ShiftContext.jsx';
-import { canUseDropPointDistribution } from '../../../utils/authSession.js';
 
 // Ikon 3D: 3dicons.co (CC0) — public/menu-icons. File WebP berlatar putih → mix-blend-multiply di kartu putih
 const ICON = (name) => `/menu-icons/${name}.webp`;
@@ -80,11 +79,10 @@ const MENU_ITEMS = [
     labelHover: 'group-hover:text-lime-700'
   },
   {
-    key: 'drop-point-distribusi',
-    path: '/drop-point-distribusi',
-    label: 'Distribusi Drop Point',
+    key: 'distribusi-nota',
+    path: '/distribusi-nota',
+    label: 'Distribusi Nota',
     shiftFree: true,
-    dropPointOnly: true,
     icon: ICON("drop-point"),
     labelHover: 'group-hover:text-violet-700'
   }
@@ -98,8 +96,8 @@ export default function Menu({ navigate, onOrderClick }) {
   const shiftChecked = shiftCtx?.shiftChecked;
   const showShiftLock = Boolean(mustGateShift && shiftChecked && !isShiftReady);
 
-  const visibleItems = MENU_ITEMS.filter((item) => !item.dropPointOnly || canUseDropPointDistribution());
-  // 10 menu: 5 atas + 5 bawah. 11 menu (dengan Distribusi Drop Point): 6 + 5. Selain itu satu baris di layar lebar.
+  const visibleItems = MENU_ITEMS;
+  // 10 menu: 5 atas + 5 bawah. 11 menu: 6 + 5. Selain itu satu baris di layar lebar.
   const gridCols = visibleItems.length === 11
     ? 'md:grid-cols-6'
     : visibleItems.length === 10

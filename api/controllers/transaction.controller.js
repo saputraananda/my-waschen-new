@@ -11,6 +11,7 @@ import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLife
 import { consumeServiceBom } from '../utils/inventoryStock.js';
 import { generateAccessCode } from '../utils/accessCode.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
+import { findUndeliveredItems, undeliveredMessage, actingOutletOf } from '../utils/itemDistribution.js';
 import { getEmployeeNames, fillFallbackNames } from '../utils/employeeName.js';
 import { buildCustomerTrackingUrl } from '../utils/customerTrackingUrl.js';
 import { attachQueueNo } from '../utils/queueNo.js';
@@ -621,7 +622,7 @@ export const createTransaction = async (req, res) => {
         });
       }
       // Pemakaian BOM dicatat di outlet nota (termasuk Drop Point). Bila item Drop Point nanti
-      // didistribusikan, log dipindah ke outlet produksi (dropPointDistribution.controller.js).
+      // didistribusikan, log dipindah ke outlet produksi (noteDistribution.controller.js).
       try {
         const used = await consumeServiceBom(connection, {
           outletId: resolvedOutletId,
@@ -1129,7 +1130,7 @@ export const getTransactionDetail = async (req, res) => {
       ...smartlinkEmployeeIds(smartlinkRows),
       ...items.map((it) => it.production_assigned_by).filter(Boolean)
     ]);
-    // Distribusi Drop Point: item dikerjakan di outlet lain (siapa & kapan membagi)
+    // Distribusi Nota: item dikerjakan di outlet lain (siapa & kapan membagi)
     for (const it of items) {
       it.production_assigned_by_name = it.production_assigned_by
         ? workerNames.get(Number(it.production_assigned_by)) || `Karyawan #${it.production_assigned_by}`
@@ -1536,6 +1537,11 @@ export const updateItemWorkStatus = async (req, res) => {
     if (Number(item.is_production) === 0) {
       return res.status(422).json({ success: false, message: 'Biaya tambahan tidak memiliki status pengerjaan' });
     }
+    // Distribusi Nota: barang belum tiba / belum diterima di outlet → belum boleh diserahkan
+    if (nextStatus === 'Selesai') {
+      const undelivered = await findUndeliveredItems([item.id], myWaschenPool, actingOutletOf(req));
+      if (undelivered.length) return res.status(409).json({ success: false, message: undeliveredMessage(undelivered) });
+    }
 
     await myWaschenPool.query(
       'UPDATE tr_transaction_detail SET item_work_status = ? WHERE id = ?',
@@ -1653,6 +1659,11 @@ export const completeTransactionItems = async (req, res) => {
     if (!targets.length) {
       await connection.rollback();
       return res.status(400).json({ success: false, message: 'Item terpilih sudah Selesai / Dibatalkan' });
+    }
+    const undelivered = await findUndeliveredItems(targets.map((t) => t.id), connection, actingOutletOf(req));
+    if (undelivered.length) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, message: undeliveredMessage(undelivered) });
     }
 
     await connection.query(

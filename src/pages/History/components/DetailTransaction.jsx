@@ -226,7 +226,7 @@ export default function DetailTransaction() {
     workers: Array.isArray(it.workers) ? it.workers : [],
     bagHistory: Array.isArray(it.bag_history) ? it.bag_history : [],
     kgItems: Array.isArray(it.kg_items) ? it.kg_items : [],
-    // Distribusi Drop Point: dikerjakan di outlet lain (NULL = outlet nota)
+    // Distribusi Nota: dikerjakan di outlet lain (NULL = outlet nota)
     productionOutletId: it.production_outlet_id ? Number(it.production_outlet_id) : null,
     productionOutletName: it.production_outlet_name || null,
     productionOutletCode: it.production_outlet_code || null,
@@ -352,7 +352,8 @@ export default function DetailTransaction() {
         `/api/transactions/${order.dbId}/items/${item.id}/status`,
         {
           workStatus: nextStatus,
-          employeeId: parseInt(localStorage.getItem('employeeId'), 10) || 167
+          employeeId: parseInt(localStorage.getItem('employeeId'), 10) || 167,
+          activeOutletId: parseInt(localStorage.getItem('activeOutletId'), 10) || undefined
         }
       );
       if (!res.data?.success) {
@@ -385,7 +386,8 @@ export default function DetailTransaction() {
     try {
       const res = await axios.patch(`/api/transactions/${order.dbId}/complete-items`, {
         itemIds: completeSel,
-        employeeId: parseInt(localStorage.getItem('employeeId'), 10) || undefined
+        employeeId: parseInt(localStorage.getItem('employeeId'), 10) || undefined,
+        activeOutletId: parseInt(localStorage.getItem('activeOutletId'), 10) || undefined
       }, { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
       if (!res.data?.success) {
         showToast('Gagal', res.data?.message || 'Gagal menyelesaikan item', 'error');
@@ -1489,7 +1491,7 @@ export default function DetailTransaction() {
                             </div>
                           )}
 
-                          {/* Outlet pengerja (Distribusi Drop Point): siapa & kapan mendistribusikan */}
+                          {/* Outlet pengerja (Distribusi Nota): siapa & kapan mendistribusikan */}
                           <ProductionOutletNote it={it} notaOutletName={order.branch} />
 
                           {/* Rincian kiloan: jumlah per plastik tiap tahap + jenis pakaian per plastik */}

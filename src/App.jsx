@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import ScrollToTop from './components/ScrollToTop.jsx';
 import OutletPickGate from './components/OutletPickGate.jsx';
 import ImageZoomRoot from './components/ImageZoom.jsx';
@@ -24,7 +24,7 @@ const DepositReport = lazy(() => import('./pages/Deposit-Report/index.jsx'));
 const PrinterSettings = lazy(() => import('./pages/Settings/PrinterSettings.jsx'));
 const InventoryPage = lazy(() => import('./pages/Inventory/index.jsx'));
 const QCFrontDeliv = lazy(() => import('./pages/Dashboard/components/QCFrontDeliv.jsx'));
-const DropPointDistribution = lazy(() => import('./pages/DropPointDistribution/index.jsx'));
+const NoteDistribution = lazy(() => import('./pages/NoteDistribution/index.jsx'));
 const ComplaintRequest = lazy(() => import('./pages/Complaint/index.jsx'));
 
 function App() {
@@ -113,7 +113,8 @@ function App() {
                 <Route path="/settings/printer" element={<PrinterSettings />} />
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/qc" element={<QCFrontDeliv />} />
-                <Route path="/drop-point-distribusi" element={<DropPointDistribution />} />
+                <Route path="/distribusi-nota" element={<NoteDistribution />} />
+                <Route path="/drop-point-distribusi" element={<Navigate to="/distribusi-nota" replace />} />
                 <Route path="/complaint" element={<ComplaintRequest />} />
                 <Route path="/login" element={<LoginPage />} />
               </Routes>
