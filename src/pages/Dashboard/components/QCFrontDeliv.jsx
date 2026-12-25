@@ -517,7 +517,9 @@ export function QcSheet({ target, onClose, onSaved, receive = null }) {
         progressId = Number(qc.data?.data?.progress_id) || null;
       }
       const rf = new FormData();
-      rf.append('distId', String(receive.dist.id));
+      // Belum diserahkan outlet pengerja → server mencatat perpindahan saat Terima ini
+      if (receive.dist.pull) rf.append('detailId', String(receive.dist.transaction_detail_id));
+      else rf.append('distId', String(receive.dist.id));
       rf.append('pin', pin);
       if (hasQc) {
         rf.append('qc_status', qcStatus);

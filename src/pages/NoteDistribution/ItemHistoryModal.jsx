@@ -60,8 +60,16 @@ export default function ItemHistoryModal({ item, outletId, onClose }) {
                       <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-black ${STATUS_TONE[r.status] || ''}`}>{r.status}</span>
                     </div>
                     <dl className="mt-2 grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 text-xs">
-                      <dt className="text-slate-400 font-bold">Dikirim</dt>
-                      <dd className="text-slate-700">{fmtDateTime(r.sent_at)}{r.sent_by_name ? ` · ${titleName(r.sent_by_name)}` : ''}</dd>
+                      {r.purpose === 'kembali' && !r.carried_by_name && r.receive_mode !== 'otomatis' ? (<>
+                        <dt className="text-slate-400 font-bold">Diambil</dt>
+                        <dd className="text-slate-700">
+                          {fmtDateTime(r.sent_at)}{r.sent_by_name ? ` · ${titleName(r.sent_by_name)}` : ''}
+                          <span className="block text-[11px] text-amber-700 font-bold">Langsung oleh outlet nota, belum diserahkan outlet pengerja</span>
+                        </dd>
+                      </>) : (<>
+                        <dt className="text-slate-400 font-bold">Dikirim</dt>
+                        <dd className="text-slate-700">{fmtDateTime(r.sent_at)}{r.sent_by_name ? ` · ${titleName(r.sent_by_name)}` : ''}</dd>
+                      </>)}
                       {r.carried_by_name && (<>
                         <dt className="text-slate-400 font-bold">Diserahkan</dt>
                         <dd className="text-slate-700">{titleName(r.carried_by_name)}</dd>

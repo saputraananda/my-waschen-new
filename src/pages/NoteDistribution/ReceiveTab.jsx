@@ -170,7 +170,8 @@ export default function ReceiveTab({ outletId, refreshKey, onChanged }) {
         setError(`${key}: tidak ada item yang menunggu diterima di outlet ini.`);
         return;
       }
-      if (list.length === 1) openReceive(list[0]);
+      // Item yang masih dikerjakan outlet lain tidak langsung dibuka: petugas lihat dulu tahap yang dilewati
+      if (list.length === 1 && !list[0].skip_stages?.length) openReceive(list[0]);
       else setNotice(`${key} — ${list.length} item menunggu diterima`);
     } catch (err) {
       setError(err.response?.data?.message || 'Gagal mencari nota');
@@ -329,7 +330,7 @@ export default function ReceiveTab({ outletId, refreshKey, onChanged }) {
               <ul className="border-t border-[#f2f2f2] divide-y divide-[#f2f2f2]">
                 {items.map((r) => {
                   const finalQc = r.purpose === 'kembali';
-                  const showStatus = !finalQc && !['Antrean', 'Pencucian'].includes(r.item_work_status);
+                  const showStatus = !finalQc && !r.pull && !['Antrean', 'Pencucian'].includes(r.item_work_status);
                   return (
                     <li key={r.id} className="flex items-center gap-3 px-4 py-3">
                       <div className="w-[64px] shrink-0 text-center">
@@ -338,9 +339,19 @@ export default function ReceiveTab({ outletId, refreshKey, onChanged }) {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-[15px] font-extrabold text-[#313030] leading-snug break-words">{r.service_name}</p>
-                        {finalQc && view === 'pending' && (
+                        {finalQc && view === 'pending' && !r.skip_stages?.length && (
                           <p className="mt-0.5 text-[11px] font-black text-emerald-700 break-words">
                             Selesai packing · QC Akhir{r.carried_by_name ? ` · diserahkan ${r.carried_by_name}` : ''}
+                          </p>
+                        )}
+                        {r.pull && view === 'pending' && (
+                          <p className="mt-0.5 flex items-start gap-1 text-[11px] font-black text-amber-700 break-words">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" />
+                            <span>
+                              {r.skip_stages?.length
+                                ? <>Masih {r.item_work_status} di {shortOutlet(r.from_outlet_name)} — Terima akan melewati {r.skip_stages.join(', ')}</>
+                                : <>Belum diserahkan {shortOutlet(r.from_outlet_name)} — terima bila barang sudah ada di sini</>}
+                            </span>
                           </p>
                         )}
                         {r.purpose === 'perbaikan' && view === 'pending' && (

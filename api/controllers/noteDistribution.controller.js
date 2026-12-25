@@ -33,6 +33,12 @@ const recalcWorkPercent = (conn, transactionId) => refreshHeaderWorkPercentage(c
  *   (READY_RETURN_SQL, tanpa baris baru). Baru tercatat Dikirim (purpose 'kembali') saat frontliner /
  *   kurir membawanya: POST /return dengan PIN pembawa. Outlet nota Terima + QC Akhir. Customer boleh
  *   juga mengambil langsung di outlet pengerja (frontliner menyelesaikan nota di halaman detail).
+ * - Outlet pengerja lupa "Siap Diambil": outlet nota tetap bisa Terima + QC Akhir langsung (item tampil
+ *   di Terima sebagai "Belum diserahkan"). Baris 'kembali' dibuat saat Terima itu, carried_by NULL
+ *   = diambil langsung outlet nota (Siap Diambil biasa selalu ada PIN pembawa).
+ *   Item yang BELUM selesai packing di outlet pengerja ikut muncul saat outlet nota mencari / scan
+ *   notanya; saat Terima, tahap yang belum dikerjakan dicatat 'skipped' (Dilewati, seperti QC lompat
+ *   tahap di Waschen Mobile) lalu item jadi Siap Diambil / Siap Diantar dan QC Akhir berjalan biasa.
  *
  * Stok BOM: log Usage pindah dari outlet lama ke outlet baru tepat per item (sama seperti dulu).
  */
@@ -73,6 +79,37 @@ const READY_RETURN_SQL = `(${HOLDER_SQL} = ? AND ${HOLDER_SQL} <> t.outlet_id
   AND NOT (ld.receive_mode = 'otomatis' AND EXISTS (SELECT 1 FROM tr_item_progress pk
     WHERE pk.transaction_detail_id = d.id AND pk.stage = 'packing' AND pk.status IN ('done','skipped')
       AND pk.created_at < ld.created_at)))`;
+
+/** READY_RETURN_SQL dengan pemegang = outlet pengerja item (dipakai outlet nota untuk ambil langsung). */
+const PULL_READY_SQL = READY_RETURN_SQL.replace('?', 'd.production_outlet_id');
+if (PULL_READY_SQL.includes('?')) throw new Error('PULL_READY_SQL: parameter tak terduga');
+/** Item nota outlet ini yang selesai packing di outlet lain tapi belum diserahkan ("Siap Diambil"). Param: outlet nota. */
+const PULL_WHERE_SQL = `t.outlet_id = ? AND d.is_production = 1 AND COALESCE(t.is_delete_requested, 0) = 0
+  AND d.production_outlet_id IS NOT NULL AND d.production_outlet_id <> t.outlet_id
+  AND d.item_work_status IN ('Siap Diambil', 'Siap Diantar') AND ${PULL_READY_SQL}`;
+
+/** Item nota outlet ini yang masih dikerjakan outlet lain (belum packing). Param: outlet nota. */
+const PULL_SKIP_WHERE_SQL = `t.outlet_id = ? AND d.is_production = 1 AND COALESCE(t.is_delete_requested, 0) = 0
+  AND d.production_outlet_id IS NOT NULL AND d.production_outlet_id <> t.outlet_id
+  AND d.item_work_status IN ('Antrean', 'Pencucian', 'Penyetrikaan', 'Pengemasan')
+  AND COALESCE(d.is_on_hold, 0) = 0 AND COALESCE(d.is_cleanox, 0) = 0
+  AND COALESCE(ld.status, '') <> 'Dikirim' AND ${HOLDER_SQL} <> t.outlet_id`;
+
+/** Alur tahap produksi (sama dengan QC lompat tahap Waschen Mobile). */
+const SKIP_FLOW = [
+  { stage: 'frontliner', status: 'Antrean' },
+  { stage: 'washing', status: 'Pencucian' },
+  { stage: 'ironing', status: 'Penyetrikaan' },
+  { stage: 'packing', status: 'Pengemasan' }
+];
+const SKIP_STAGE_LABEL = { frontliner: 'Frontliner', washing: 'Tim Cuci', ironing: 'Tim Setrika', packing: 'Tim Packing' };
+/** Tahap dari posisi sekarang s/d packing; item tanpa setrika tidak pernah lewat Tim Setrika. */
+const stagesToSkip = (it) => {
+  const ci = SKIP_FLOW.findIndex((f) => f.status === it.item_work_status);
+  if (ci < 0) return [];
+  return SKIP_FLOW.slice(ci).map((f) => f.stage)
+    .filter((st) => !(st === 'ironing' && Number(it.requires_ironing) === 0));
+};
 
 const toNum = (v) => (v == null || v === '' ? null : Number(v));
 const parseJson = (raw, fallback) => {
@@ -196,16 +233,20 @@ export const getCounts = async (req, res) => {
     const [[r]] = await myWaschenPool.query(
       `SELECT
          (SELECT COUNT(*) FROM tr_item_distribution WHERE to_outlet_id = ? AND status = 'Dikirim') AS incoming,
+         (SELECT COUNT(*) FROM tr_transaction_detail d
+            JOIN tr_transaction t ON t.id = d.transaction_id
+            LEFT JOIN tr_item_distribution ld ON ld.id = ${LATEST_DIST_SQL}
+          WHERE ${PULL_WHERE_SQL}) AS pull,
          (SELECT COUNT(*) FROM tr_item_distribution WHERE from_outlet_id = ? AND hold_status = 'menunggu') AS confirm,
          (SELECT COUNT(*) FROM tr_transaction_detail d
             JOIN tr_transaction t ON t.id = d.transaction_id
             ${LATEST_DIST_JOIN}
           WHERE d.is_production = 1 AND COALESCE(t.is_delete_requested, 0) = 0
             AND d.production_outlet_id = ? AND d.item_work_status IN ('Siap Diambil', 'Siap Diantar') AND ${READY_RETURN_SQL}) AS ready_return`,
-      [req.dist.outletId, req.dist.outletId, req.dist.outletId, req.dist.outletId]
+      [req.dist.outletId, req.dist.outletId, req.dist.outletId, req.dist.outletId, req.dist.outletId]
     );
     return res.json({ success: true, data: {
-      incoming: Number(r.incoming) || 0, confirm: Number(r.confirm) || 0, ready_return: Number(r.ready_return) || 0
+      incoming: (Number(r.incoming) || 0) + (Number(r.pull) || 0), confirm: Number(r.confirm) || 0, ready_return: Number(r.ready_return) || 0
     } });
   } catch (error) {
     console.error('getCounts:', error);
@@ -382,6 +423,34 @@ const mapDistRow = (r) => ({
   photos_json: undefined
 });
 
+/**
+ * Baris "Belum diserahkan": bentuk sama dengan baris kiriman (RECEIVE_ROW_SQL) supaya layar Terima
+ * memakai alur QC Akhir yang sama. id = 'pull-<detailId>', pull = 1.
+ */
+const PULL_ROW_SQL = `
+  SELECT CONCAT('pull-', d.id) AS id, d.id AS transaction_detail_id, d.transaction_id,
+         d.production_outlet_id AS from_outlet_id, t.outlet_id AS to_outlet_id,
+         'Dikirim' AS status, 'kembali' AS purpose, d.item_work_status AS item_status_at_send,
+         NULL AS sent_by, NULL AS sent_by_name, COALESCE(d.item_completed_at, ld.received_at, t.order_date) AS sent_at,
+         NULL AS carried_by, NULL AS carried_by_name, NULL AS received_at, NULL AS receive_mode,
+         NULL AS bags_json, NULL AS kg_items_json, NULL AS photos_json, NULL AS hold_status, 1 AS pull,
+         fo.name AS from_outlet_name, nto.name AS to_outlet_name,
+         d.service_name, d.qty, d.unit, d.item_work_status, d.is_on_hold, d.has_finding, d.finding_note,
+         d.requires_ironing, d.is_cleanox, d.fulfillment_type, d.brand, d.color, d.condition_notes,
+         d.production_outlet_id, d.service_id,
+         t.order_no, t.order_date, t.outlet_id AS nota_outlet_id, nto.name AS nota_outlet_name,
+         c.name AS customer_name, c.phone AS customer_phone,
+         COALESCE(NULLIF(TRIM(c.full_address), ''), NULLIF(TRIM(c.address), '')) AS customer_address,
+         cat.code AS category_code, 1 AS progress_started, 1 AS frontliner_done
+  FROM tr_transaction_detail d
+  JOIN tr_transaction t ON t.id = d.transaction_id
+  LEFT JOIN tr_item_distribution ld ON ld.id = ${LATEST_DIST_SQL}
+  LEFT JOIN mst_outlet nto ON nto.id = t.outlet_id
+  LEFT JOIN mst_outlet fo ON fo.id = d.production_outlet_id
+  LEFT JOIN mst_customer c ON c.id = t.customer_id
+  LEFT JOIN mst_service s ON s.id = d.service_id
+  LEFT JOIN mst_service_category cat ON cat.id = s.category_id`;
+
 /** GET /incoming?view=pending|history — item yang dikirim ke outlet ini. */
 export const getIncoming = async (req, res) => {
   try {
@@ -404,7 +473,35 @@ export const getIncoming = async (req, res) => {
        LIMIT ${view === 'pending' ? 500 : 200}`,
       params
     );
-    return res.json({ success: true, data: rows.map(mapDistRow) });
+    let data = rows.map(mapDistRow);
+    if (view === 'pending') {
+      // Outlet pengerja belum "Siap Diambil" → outlet nota tetap bisa Terima + QC Akhir
+      const pullParams = [req.dist.outletId];
+      let pullWhere = PULL_WHERE_SQL;
+      if (search) {
+        pullWhere += ' AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)';
+        const sp = notaSearchPatterns(search);
+        pullParams.push(sp.nota, sp.text, sp.phone);
+      }
+      const [pulls] = await myWaschenPool.query(
+        `${PULL_ROW_SQL} WHERE ${pullWhere} ORDER BY sent_at ASC, d.id ASC LIMIT 500`, pullParams
+      );
+      data = data.concat(pulls.map((p) => ({ ...mapDistRow(p), pull: true })));
+      // Cari / scan nota: item yang masih dikerjakan outlet lain ikut muncul (Terima = lewati tahap)
+      if (search) {
+        const sp = notaSearchPatterns(search);
+        const [skips] = await myWaschenPool.query(
+          `${PULL_ROW_SQL}
+           WHERE ${PULL_SKIP_WHERE_SQL} AND (t.order_no LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)
+           ORDER BY t.order_date ASC, d.id ASC LIMIT 200`,
+          [req.dist.outletId, sp.nota, sp.text, sp.phone]
+        );
+        data = data.concat(skips.map((p) => ({
+          ...mapDistRow(p), pull: true, skip_stages: stagesToSkip(p).map((st) => SKIP_STAGE_LABEL[st])
+        })));
+      }
+    }
+    return res.json({ success: true, data });
   } catch (error) {
     console.error('getIncoming:', error);
     return res.status(500).json({ success: false, message: 'Gagal memuat item masuk', error: error.message });
@@ -699,8 +796,10 @@ async function saveReceivePhotos(files) {
 export const receiveItem = async (req, res) => {
   if (needOutlet(req, res)) return;
   const X = Number(req.dist.outletId);
-  const distId = parseInt(req.body.distId, 10);
-  if (!distId) return res.status(422).json({ success: false, message: 'Kiriman tidak valid' });
+  let distId = parseInt(req.body.distId, 10);
+  // detailId tanpa distId = ambil langsung item yang belum diserahkan outlet pengerja
+  const pullDetailId = distId ? null : parseInt(req.body.detailId, 10) || null;
+  if (!distId && !pullDetailId) return res.status(422).json({ success: false, message: 'Kiriman tidak valid' });
   // Penerima = pemilik PIN (bukan sekadar akun yang login)
   const actor = await pinActor(req, res, 'karyawan yang menerima');
   if (!actor) return;
@@ -730,6 +829,61 @@ export const receiveItem = async (req, res) => {
   const conn = await myWaschenPool.getConnection();
   try {
     await conn.beginTransaction();
+    if (pullDetailId) {
+      const [ready] = await conn.query(
+        `SELECT d.id, d.transaction_id, d.production_outlet_id, d.item_work_status, d.requires_ironing,
+                d.fulfillment_type, t.outlet_id
+         FROM tr_transaction_detail d
+         JOIN tr_transaction t ON t.id = d.transaction_id
+         LEFT JOIN tr_item_distribution ld ON ld.id = ${LATEST_DIST_SQL}
+         WHERE d.id = ? AND ((${PULL_WHERE_SQL}) OR (${PULL_SKIP_WHERE_SQL}))
+         FOR UPDATE`,
+        [pullDetailId, X, X]
+      );
+      if (!ready.length) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: 'Item tidak lagi menunggu diambil (sudah diserahkan / diterima / berubah status). Muat ulang daftar.'
+        });
+      }
+      const it = ready[0];
+      const skipped = stagesToSkip(it);
+      if (skipped.length) {
+        // Belum selesai di outlet pengerja → tahap tersisa dicatat Dilewati (tidak dihitung KPI)
+        for (const st of skipped) {
+          await conn.query(
+            `INSERT INTO tr_item_progress
+               (transaction_id, transaction_detail_id, stage, employee_id, employee_name, role_used,
+                outlet_id, qc_status, qc_decision, notes, status, work_time_flag)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, 'aman', 'lanjut', ?, 'skipped', 'normal')`,
+            [it.transaction_id, it.id, st, req.dist.employeeId, req.dist.employeeName,
+              st === 'frontliner' ? it.outlet_id : it.production_outlet_id,
+              `Dilewati — diterima langsung outlet nota ${req.dist.outletName || ''} (QC Akhir)`.trim()]
+          );
+        }
+        const doneStatus = it.fulfillment_type === 'Delivery_Kurir' ? 'Siap Diantar' : 'Siap Diambil';
+        await conn.query(
+          `UPDATE tr_transaction_detail SET item_work_status = ?, item_completed_at = NOW() WHERE id = ?`,
+          [doneStatus, it.id]
+        );
+        await conn.query(
+          'INSERT INTO tr_transaction_status_log (transaction_id, transaction_detail_id, status, employee_id, notes) VALUES (?, ?, ?, ?, ?)',
+          [it.transaction_id, it.id, doneStatus, req.dist.employeeId,
+            `[Distribusi] diterima langsung outlet nota dari ${it.item_work_status} — melewati ${skipped.map((st) => SKIP_STAGE_LABEL[st]).join(', ')}`.slice(0, 500)]
+        );
+        await recalcWorkPercent(conn, it.transaction_id);
+      }
+      // carried_by NULL = diambil langsung outlet nota (outlet pengerja belum Siap Diambil)
+      const [ins] = await conn.query(
+        `INSERT INTO tr_item_distribution
+           (transaction_detail_id, transaction_id, from_outlet_id, to_outlet_id, status, purpose, item_status_at_send,
+            sent_by, sent_by_name)
+         VALUES (?, ?, ?, ?, 'Dikirim', 'kembali', ?, ?, ?)`,
+        [it.id, it.transaction_id, it.production_outlet_id, X, it.item_work_status, req.dist.employeeId, req.dist.employeeName]
+      );
+      distId = ins.insertId;
+    }
     const [rows] = await conn.query(`${RECEIVE_ROW_SQL} WHERE ds.id = ? FOR UPDATE`, [distId]);
     const r = rows[0];
     if (!r) {
