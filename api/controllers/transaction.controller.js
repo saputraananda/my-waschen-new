@@ -11,7 +11,7 @@ import { computeAccumulatedWorkPercentage, refreshHeaderWorkPercentage, nextLife
 import { consumeServiceBom } from '../utils/inventoryStock.js';
 import { generateAccessCode } from '../utils/accessCode.js';
 import { getOutletFlags } from '../utils/dropPointOutlet.js';
-import { findUndeliveredItems, undeliveredMessage, actingOutletOf } from '../utils/itemDistribution.js';
+import { findUndeliveredItems, undeliveredMessage, actingOutletOf, pullForCompletion } from '../utils/itemDistribution.js';
 import { getEmployeeNames, fillFallbackNames } from '../utils/employeeName.js';
 import { buildCustomerTrackingUrl } from '../utils/customerTrackingUrl.js';
 import { attachQueueNo } from '../utils/queueNo.js';
@@ -1540,7 +1540,25 @@ export const updateItemWorkStatus = async (req, res) => {
     // Distribusi Nota: barang belum tiba / belum diterima di outlet → belum boleh diserahkan
     if (nextStatus === 'Selesai') {
       const undelivered = await findUndeliveredItems([item.id], myWaschenPool, actingOutletOf(req));
-      if (undelivered.length) return res.status(409).json({ success: false, message: undeliveredMessage(undelivered) });
+      if (undelivered.length) {
+        // Outlet nota menyelesaikan: barang yang masih tercatat di outlet pengerja dicatat kembali otomatis
+        const conn = await myWaschenPool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const blocking = await pullForCompletion(conn, undelivered, actingOutletOf(req),
+            Number(req.auth?.employeeId) || Number(employeeId) || null);
+          if (blocking.length) {
+            await conn.rollback();
+            return res.status(409).json({ success: false, message: undeliveredMessage(blocking) });
+          }
+          await conn.commit();
+        } catch (e) {
+          await conn.rollback().catch(() => {});
+          throw e;
+        } finally {
+          conn.release();
+        }
+      }
     }
 
     await myWaschenPool.query(
@@ -1661,9 +1679,11 @@ export const completeTransactionItems = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Item terpilih sudah Selesai / Dibatalkan' });
     }
     const undelivered = await findUndeliveredItems(targets.map((t) => t.id), connection, actingOutletOf(req));
-    if (undelivered.length) {
+    // Outlet nota menyelesaikan: barang yang masih tercatat di outlet pengerja dicatat kembali otomatis
+    const blocking = await pullForCompletion(connection, undelivered, actingOutletOf(req), actorId);
+    if (blocking.length) {
       await connection.rollback();
-      return res.status(409).json({ success: false, message: undeliveredMessage(undelivered) });
+      return res.status(409).json({ success: false, message: undeliveredMessage(blocking) });
     }
 
     await connection.query(
