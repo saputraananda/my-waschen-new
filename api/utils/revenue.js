@@ -9,8 +9,12 @@ import { myWaschenPool } from '../db/pool.js';
  *   - Revenue Total  = Tunai + Non Tunai.
  *   - Nota lama tanpa log pembayaran (migrasi Smartlink) dihitung sebagai satu pembayaran
  *     pada tr_transaction.paid_at sebesar paid_amount (fallback grand_total).
- *   - Top-up saldo member bukan revenue.
  *   - Potong Saldo Kompensasi / Partnership / KOL bukan revenue (lihat NON_REVENUE_SQL).
+ *
+ * DASHBOARD POS "Dengan Deposit" (sejak 2026-12-26, sama dengan SuperApp & Mobile Sales):
+ *   - Top up Membership / Deposit = revenue outlet TEMPAT TOP UP, pada jam top up (loadTopupRows).
+ *   - Pembayaran nota Potong Saldo Member / Deposit tidak dihitung lagi (uangnya sudah dihitung saat
+ *     top up) — lihat WALLET_PAY_SQL. Rekap shift / setoran tidak memakai aturan ini.
  */
 
 export const REVENUE_LOG_TYPES = "('DP','Lunas','Pelunasan')";
@@ -262,4 +266,42 @@ export async function getShiftsCashTunai(shifts, conn = myWaschenPool) {
     result.set(Number(s.id), tunai);
   }
   return result;
+}
+
+/* ── Top up uang masuk (Dashboard POS "Dengan Deposit") ──────────────────────
+ * SALINAN aturan SuperApp controllers/MyWaschen/utils/topupRevenue.js — ubah bersamaan.
+ *   tr_customer_deposit type 'Topup', wallet Member / Deposit, amount > 0, diakui pada created_at,
+ *   outlet = d.outlet_id (outlet tempat top up). Bonus saldo ("Bonus Rp …" di notes) dikurangi,
+ *   paket / catatan KOL tidak dihitung. */
+export const WALLET_PAY_SQL = (col) => `(LOWER(COALESCE(${col}, '')) REGEXP 'potong saldo (member|deposit)')`;
+
+const BONUS_RE = /Bonus\s*Rp\s*([\d.]+)/i;
+export const topupBonusOf = (notes) => {
+  const m = BONUS_RE.exec(String(notes || ''));
+  return m ? Number(m[1].replace(/\./g, '')) || 0 : 0;
+};
+
+/** [{ id, customer_id, customer_name, customer_phone, amount, method, wallet, package_name, paid_at, day, cashier_employee_id }] */
+export async function loadTopupRows({ from, to, outletId = null }, conn = myWaschenPool) {
+  const [rows] = await conn.query(
+    `SELECT d.id, d.customer_id, d.amount, d.payment_method AS method, COALESCE(d.wallet, 'Member') AS wallet,
+            d.notes, d.created_at AS paid_at, DATE_FORMAT(d.created_at, '%Y-%m-%d') AS day,
+            d.cashier_employee_id, c.name AS customer_name, c.phone AS customer_phone, p.name AS package_name
+     FROM tr_customer_deposit d
+     LEFT JOIN tr_membership m ON m.id = d.membership_id
+     LEFT JOIN mst_membership_package p ON p.id = m.package_id
+     LEFT JOIN mst_customer c ON c.id = d.customer_id
+     WHERE d.type = 'Topup'
+       AND COALESCE(d.wallet, 'Member') IN ('Member', 'Deposit')
+       AND d.amount > 0
+       AND d.created_at >= ? AND d.created_at <= ?
+       AND COALESCE(p.tier, '') <> 'KOL'
+       ${outletId ? 'AND d.outlet_id = ?' : ''}
+     ORDER BY d.created_at DESC, d.id DESC`,
+    outletId ? [from, to, outletId] : [from, to]
+  );
+  return rows
+    .filter((r) => !/\bKOL\b/.test(String(r.notes || '')))
+    .map((r) => ({ ...r, amount: Math.max(0, num(r.amount) - topupBonusOf(r.notes)) }))
+    .filter((r) => r.amount > 0);
 }

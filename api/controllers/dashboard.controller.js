@@ -1,6 +1,6 @@
 import { myWaschenPool, mainPool } from '../db/pool.js';
 import { getWibYearMonth, todayWibISO } from '../utils/wib.js';
-import { REVENUE_PAYMENTS_SQL, REVENUE_PAYMENT_DETAIL_SQL, revenuePaymentParams, isTunaiMethod } from '../utils/revenue.js';
+import { REVENUE_PAYMENTS_SQL, REVENUE_PAYMENT_DETAIL_SQL, revenuePaymentParams, isTunaiMethod, WALLET_PAY_SQL, loadTopupRows } from '../utils/revenue.js';
 import { getEmployeeNames } from '../utils/employeeName.js';
 
 /**
@@ -19,16 +19,17 @@ export const getDashboardStats = async (req, res) => {
       params.push(outlet_id);
     }
 
-    // 1. Today Revenue: uang masuk hari ini dari pembayaran nota (DP/Lunas/Pelunasan), lihat utils/revenue.js
+    // 1. Today Revenue "Dengan Deposit": pembayaran nota (tanpa Potong Saldo Member/Deposit) + top up, lihat utils/revenue.js
     const today = todayWibISO();
     const [revRows] = await myWaschenPool.query(
       `SELECT COALESCE(SUM(rp.amount), 0) as todayRevenue
        FROM (${REVENUE_PAYMENTS_SQL}) rp
        JOIN tr_transaction t ON t.id = rp.transaction_id
-       WHERE t.is_delete_requested = 0${outlet_id && outlet_id !== 'Semua' ? ' AND t.outlet_id = ?' : ''}`,
+       WHERE t.is_delete_requested = 0 AND NOT ${WALLET_PAY_SQL('rp.method')}${outlet_id && outlet_id !== 'Semua' ? ' AND t.outlet_id = ?' : ''}`,
       [...revenuePaymentParams(`${today} 00:00:00`, `${today} 23:59:59`), ...params]
     );
-    const todayRevenue = parseFloat(revRows[0]?.todayRevenue || 0);
+    const todayTopups = await loadTopupRows({ from: `${today} 00:00:00`, to: `${today} 23:59:59`, outletId: outlet_id && outlet_id !== 'Semua' ? Number(outlet_id) : null });
+    const todayRevenue = parseFloat(revRows[0]?.todayRevenue || 0) + todayTopups.reduce((a, r) => a + r.amount, 0);
 
     // 2. Active Orders
     const [activeRows] = await myWaschenPool.query(
@@ -128,9 +129,10 @@ export const getRevenueSummary = async (req, res) => {
       `SELECT rp.transaction_id, DATE_FORMAT(rp.paid_at, '%Y-%m-%d') AS day, rp.method, rp.amount
        FROM (${REVENUE_PAYMENTS_SQL}) rp
        JOIN tr_transaction t ON t.id = rp.transaction_id
-       WHERE t.is_delete_requested = 0${outletId ? ' AND t.outlet_id = ?' : ''}`,
+       WHERE t.is_delete_requested = 0 AND NOT ${WALLET_PAY_SQL('rp.method')}${outletId ? ' AND t.outlet_id = ?' : ''}`,
       [...revenuePaymentParams(`${start} 00:00:00`, `${end} 23:59:59`), ...(outletId ? [outletId] : [])]
     );
+    const topups = await loadTopupRows({ from: `${start} 00:00:00`, to: `${end} 23:59:59`, outletId });
     const byDay = {};
     const dayNota = {};
     const allNota = new Set();
@@ -146,10 +148,21 @@ export const getRevenueSummary = async (req, res) => {
       (dayNota[key] || (dayNota[key] = new Set())).add(r.transaction_id);
       allNota.add(r.transaction_id);
     }
-    for (const key of Object.keys(byDay)) byDay[key].notaCount = dayNota[key].size;
+    // Top up Membership / Deposit di outlet ini (uang masuk saat top up)
+    let topupTotal = 0;
+    for (const r of topups) {
+      const key = String(r.day);
+      const d = byDay[key] || (byDay[key] = { tunai: 0, nonTunai: 0, total: 0, notaCount: 0 });
+      if (isTunaiMethod(r.method)) { d.tunai += r.amount; tunai += r.amount; } else { d.nonTunai += r.amount; nonTunai += r.amount; }
+      d.total += r.amount;
+      d.topup = (d.topup || 0) + r.amount;
+      d.topupCount = (d.topupCount || 0) + 1;
+      topupTotal += r.amount;
+    }
+    for (const key of Object.keys(byDay)) byDay[key].notaCount = dayNota[key]?.size || 0;
     return res.json({
       success: true,
-      data: { start, end, tunai, nonTunai, total: tunai + nonTunai, notaCount: allNota.size, byDay }
+      data: { start, end, tunai, nonTunai, total: tunai + nonTunai, notaCount: allNota.size, topupTotal, topupCount: topups.length, byDay }
     });
   } catch (error) {
     console.error('getRevenueSummary:', error);
@@ -178,14 +191,15 @@ export const getRevenuePayments = async (req, res) => {
        FROM (${REVENUE_PAYMENT_DETAIL_SQL}) rp
        JOIN tr_transaction t ON t.id = rp.transaction_id
        LEFT JOIN mst_customer c ON c.id = t.customer_id
-       WHERE t.is_delete_requested = 0${outletId ? ' AND t.outlet_id = ?' : ''}
+       WHERE t.is_delete_requested = 0 AND NOT ${WALLET_PAY_SQL('rp.method')}${outletId ? ' AND t.outlet_id = ?' : ''}
        ORDER BY rp.paid_at DESC, rp.transaction_id DESC
        LIMIT ${MODAL_ROW_LIMIT + 1}`,
       [...revenuePaymentParams(`${start} 00:00:00`, `${end} 23:59:59`), ...(outletId ? [outletId] : [])]
     );
     const truncated = rows.length > MODAL_ROW_LIMIT;
     const list = truncated ? rows.slice(0, MODAL_ROW_LIMIT) : rows;
-    const names = await getEmployeeNames(list.map((r) => r.cashier_employee_id).filter(Boolean));
+    const topups = await loadTopupRows({ from: `${start} 00:00:00`, to: `${end} 23:59:59`, outletId });
+    const names = await getEmployeeNames([...list, ...topups].map((r) => r.cashier_employee_id).filter(Boolean));
 
     let tunai = 0;
     let nonTunai = 0;
@@ -217,6 +231,36 @@ export const getRevenuePayments = async (req, res) => {
         payment_status: r.payment_status
       };
     });
+    // Top up Membership / Deposit (bukan nota) — tampil sebagai baris "Top Up"
+    let topupTotal = 0;
+    for (const r of topups) {
+      const method = String(r.method || '').trim() || 'Lainnya';
+      const isTunai = isTunaiMethod(method);
+      if (isTunai) tunai += r.amount; else nonTunai += r.amount;
+      byMethod[method] = (byMethod[method] || 0) + r.amount;
+      topupTotal += r.amount;
+      data.push({
+        id: `topup-${r.id}`,
+        transaction_id: null,
+        order_no: null,
+        order_date: null,
+        is_topup: true,
+        topup_label: `Top up ${r.wallet === 'Deposit' ? 'Deposit' : 'Member'}${r.package_name ? ` · ${r.package_name}` : ''}`,
+        customer_name: r.customer_name || 'Pelanggan',
+        customer_phone: r.customer_phone || null,
+        amount: r.amount,
+        method,
+        is_tunai: isTunai,
+        log_type: 'Top Up',
+        paid_at: r.paid_at,
+        is_legacy: false,
+        cashier_name: names.get(Number(r.cashier_employee_id)) || null,
+        grand_total: 0,
+        paid_amount: 0,
+        payment_status: null
+      });
+    }
+    data.sort((a, b) => new Date(b.paid_at).getTime() - new Date(a.paid_at).getTime());
     return res.json({
       success: true,
       data,
@@ -224,7 +268,7 @@ export const getRevenuePayments = async (req, res) => {
         start,
         end,
         truncated,
-        summary: { tunai, nonTunai, total: tunai + nonTunai, notaCount: notas.size, paymentCount: data.length, byMethod }
+        summary: { tunai, nonTunai, total: tunai + nonTunai, notaCount: notas.size, paymentCount: data.length, topupTotal, topupCount: topups.length, byMethod }
       }
     });
   } catch (error) {

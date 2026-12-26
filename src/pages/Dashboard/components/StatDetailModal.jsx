@@ -227,7 +227,8 @@ const STATUS_TONE = {
   DP: 'bg-amber-50 text-amber-700 ring-amber-200',
   Lunas: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   Pelunasan: 'bg-sky-50 text-sky-700 ring-sky-200',
-  Outstanding: 'bg-rose-50 text-rose-700 ring-rose-200'
+  Outstanding: 'bg-rose-50 text-rose-700 ring-rose-200',
+  'Top Up': 'bg-teal-50 text-teal-700 ring-teal-200'
 };
 
 function StatusBadge({ type }) {
@@ -376,8 +377,8 @@ function PaymentsPanel({ data, oldBeforeKey = null, emptyText, toolbar = null, o
   const filteredTotal = useMemo(() => filtered.reduce((s, r) => s + r.amount, 0), [filtered]);
   const visible = filtered.slice(0, shown);
   const toggleKind = (k) => { setKind((cur) => (cur === k ? 'all' : k)); setMethod(''); };
-  const openNota = (r) => onOpenNota?.(r.order_no, { panel: { kind, method, query, shown } });
-  const isOld = (r) => oldBeforeKey && wibDateKey(r.order_date) < oldBeforeKey;
+  const openNota = (r) => { if (r.is_topup) return; onOpenNota?.(r.order_no, { panel: { kind, method, query, shown } }); };
+  const isOld = (r) => !r.is_topup && oldBeforeKey && wibDateKey(r.order_date) < oldBeforeKey;
   const paidLabel = (r) => (oldBeforeKey ? fmtTime(r.paid_at) : fmtDateTime(r.paid_at));
   const isFiltered = kind !== 'all' || method || query.trim();
 
@@ -398,7 +399,7 @@ function PaymentsPanel({ data, oldBeforeKey = null, emptyText, toolbar = null, o
           </span>
           <p className="mt-2 text-2xl sm:text-[28px] font-black tabular-nums tracking-tight text-[#5f1340] leading-none">{fmtRp(total)}</p>
           <p className="mt-1.5 text-[11.5px] font-semibold text-slate-500">
-            {fmtNum(summary?.notaCount)} nota · {fmtNum(summary?.paymentCount)} pembayaran
+            {fmtNum(summary?.notaCount)} nota · {fmtNum(summary?.paymentCount)} pembayaran{summary?.topupCount ? ` · termasuk ${fmtNum(summary.topupCount)} top up` : ''}
           </p>
         </button>
         <ShareTile
@@ -465,7 +466,9 @@ function PaymentsPanel({ data, oldBeforeKey = null, emptyText, toolbar = null, o
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-[14px] font-extrabold text-[#2a1d23] truncate">{formatName(r.customer_name) || 'Pelanggan'}</p>
-                      <p className="font-mono text-[11px] font-bold text-[#5f1340] truncate">{r.order_no}</p>
+                      {r.is_topup
+                        ? <p className="text-[11px] font-bold text-teal-700 truncate">{r.topup_label}</p>
+                        : <p className="font-mono text-[11px] font-bold text-[#5f1340] truncate">{r.order_no}</p>}
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-[15px] font-black text-[#2a1d23] tabular-nums">{fmtRp(r.amount)}</p>
@@ -502,12 +505,14 @@ function PaymentsPanel({ data, oldBeforeKey = null, emptyText, toolbar = null, o
               </thead>
               <tbody className="divide-y divide-[#f1ebe6]">
                 {visible.map((r) => (
-                  <tr key={r.id} onClick={() => openNota(r)} className="group cursor-pointer hover:bg-[#5f1340]/[0.025] transition-colors">
+                  <tr key={r.id} onClick={() => openNota(r)} className={`group transition-colors ${r.is_topup ? '' : 'cursor-pointer hover:bg-[#5f1340]/[0.025]'}`}>
                     <td className="px-4 py-3 whitespace-nowrap font-bold tabular-nums text-slate-500">{paidLabel(r)}</td>
                     <td className="px-4 py-3 min-w-0">
                       <span className="block font-extrabold text-[#2a1d23]">{formatName(r.customer_name) || 'Pelanggan'}</span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-bold text-[#5f1340]">{r.order_no}</span>
+                        {r.is_topup
+                          ? <span className="text-[11px] font-bold text-teal-700">{r.topup_label}</span>
+                          : <span className="font-mono text-[11px] font-bold text-[#5f1340]">{r.order_no}</span>}
                         {isOld(r) && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700">
                             <CalendarDays className="h-3 w-3" /> Nota {fmtShortDate(r.order_date)}

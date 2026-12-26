@@ -137,7 +137,7 @@ export default function StatCard({
         <SummaryCard
           label="Revenue Bulan Ini"
           amount={paidRevenue}
-          sub={`${paidCount.toLocaleString('id-ID')} nota dibayar`}
+          sub={`${paidCount.toLocaleString('id-ID')} nota dibayar${revenue.topupCount ? ` · ${revenue.topupCount} top up` : ''}`}
           note={`Tunai ${fmtRp(revenue.tunai)} · Non tunai ${fmtRp(revenue.nonTunai)}`}
           footLabel="Target"
           footValue={periodTarget > 0 ? `Rp ${periodTarget.toLocaleString('id-ID')}` : 'belum diatur'}
@@ -147,7 +147,7 @@ export default function StatCard({
         <SummaryCard
           label="Hari Ini"
           amount={todayPemasukan}
-          sub={`${todayNotaCount.toLocaleString('id-ID')} nota dibayar`}
+          sub={`${todayNotaCount.toLocaleString('id-ID')} nota dibayar${todayRev.topupCount ? ` · ${todayRev.topupCount} top up` : ''}`}
           note={`Tunai ${fmtRp(todayRev.tunai)} · Non tunai ${fmtRp(todayRev.nonTunai)}`}
           footLabel="Target"
           footValue={todayTarget > 0 ? `Rp ${todayTarget.toLocaleString('id-ID')}` : 'belum diatur'}
