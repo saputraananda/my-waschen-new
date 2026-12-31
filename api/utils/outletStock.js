@@ -54,7 +54,8 @@ export async function addOutletStock(conn, {
   const stock = await lockOutletStock(conn, outletId, itemId);
   const before = r2(stock.qty_current);
   const after = r2(before + r2(qty));
-  await conn.query('UPDATE tr_inventory_stock SET qty_current = ?, updated_at = NOW() WHERE id = ?', [after, stock.id]);
+  // Barang datang → item otomatis tampil lagi di outlet ini bila sebelumnya dinonaktifkan
+  await conn.query('UPDATE tr_inventory_stock SET qty_current = ?, is_active = 1, updated_at = NOW() WHERE id = ?', [after, stock.id]);
   await conn.query(
     `INSERT INTO tr_inventory_log
        (outlet_id, item_id, stock_id, movement_type, qty, qty_before, qty_after, employee_id, reference_type, reference_id, notes, created_at)

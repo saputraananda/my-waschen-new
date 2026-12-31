@@ -9,7 +9,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { myWaschenPool, mainPool } from '../db/pool.js';
-import { applyWhMovement } from '../utils/warehouseStock.js';
+import { applyWhMovement, mainTable } from '../utils/warehouseStock.js';
 import { addOutletStock } from '../utils/outletStock.js';
 import { broadcastStockChanged } from '../utils/stockRealtime.js';
 import { formatWibSqlDateTime } from '../utils/wib.js';
@@ -60,7 +60,7 @@ export const listOutletIncoming = async (req, res) => {
               p.description AS petty_description, p.cashier_employee_id,
               i.name AS item_name, COALESCE(u.symbol, u.name) AS unit
        FROM tr_outlet_incoming oi
-       LEFT JOIN tr_wh_transfer t ON oi.source = 'transfer' AND t.id = oi.source_id
+       LEFT JOIN ${mainTable('tr_wh_transfer')} t ON oi.source = 'transfer' AND t.id = oi.source_id
        LEFT JOIN tr_petty_cash p ON oi.source = 'petty_cash' AND p.id = oi.source_id
        JOIN mst_inventory_item i ON i.id = oi.item_id
        LEFT JOIN mst_unit u ON u.id = i.unit_id
@@ -155,9 +155,10 @@ const pettyKeyOf = (key) => {
 /** Ambil & kunci baris kiriman; validasi outlet + status Dikirim. */
 async function lockIncoming(conn, id, outletId) {
   const [[row]] = await conn.query(
-    `SELECT oi.*, t.transfer_no, o.full_name AS outlet_name
+    `SELECT oi.*, t.transfer_no, ti.item_id AS wh_item_id, o.full_name AS outlet_name
      FROM tr_outlet_incoming oi
-     LEFT JOIN tr_wh_transfer t ON oi.source = 'transfer' AND t.id = oi.source_id
+     LEFT JOIN ${mainTable('tr_wh_transfer')} t ON oi.source = 'transfer' AND t.id = oi.source_id
+     LEFT JOIN ${mainTable('tr_wh_transfer_item')} ti ON oi.source = 'transfer' AND ti.id = oi.wh_transfer_item_id
      LEFT JOIN mst_outlet o ON o.id = oi.outlet_id
      WHERE oi.id = ? FOR UPDATE`,
     [id]
@@ -169,7 +170,19 @@ async function lockIncoming(conn, id, outletId) {
   if (row.status !== 'Dikirim') {
     return { error: [409, row.status === 'Dibatalkan' ? 'Kiriman sudah dibatalkan Warehouse' : `Kiriman sudah ${row.status.toLowerCase()}`] };
   }
+  if (row.source === 'transfer' && !row.wh_item_id) return { error: [409, 'Baris distribusi Gudang Sentral tidak ditemukan'] };
   return { row };
+}
+
+/** Samakan status baris distribusi Gudang Sentral dengan hasil penerimaan outlet. */
+async function syncTransferItem(conn, row, { status, qtyReceived, employeeId, at, photoUrl = null, notes = null }) {
+  if (!row.wh_transfer_item_id) return;
+  await conn.query(
+    `UPDATE ${mainTable('tr_wh_transfer_item')}
+     SET status = ?, qty_received = ?, received_by = ?, received_at = ?, photo_url = ?, notes = ?
+     WHERE id = ?`,
+    [status, qtyReceived, employeeId, at, photoUrl, notes, row.wh_transfer_item_id]
+  );
 }
 
 /**
@@ -242,13 +255,13 @@ export const receiveOutletIncoming = async (req, res) => {
 
     // 2) Stok Warehouse − qty dikirim; selisih dicatat terpisah
     await applyWhMovement(conn, {
-      warehouseId: row.warehouse_id, itemId: row.item_id, movement: 'OUT', qty: qtyExpected,
+      warehouseId: row.warehouse_id, itemId: row.wh_item_id, movement: 'OUT', qty: qtyExpected,
       unitPrice: row.unit_price, referenceType: 'outlet_incoming', referenceId: row.id, employeeId,
       notes: `${ref} diterima ${row.outlet_name || `outlet #${row.outlet_id}`}`
     });
     if (diff) {
       await applyWhMovement(conn, {
-        warehouseId: row.warehouse_id, itemId: row.item_id, movement: 'SELISIH_KIRIM', qty: Math.abs(diff),
+        warehouseId: row.warehouse_id, itemId: row.wh_item_id, movement: 'SELISIH_KIRIM', qty: Math.abs(diff),
         referenceType: 'outlet_incoming', referenceId: row.id, employeeId,
         notes: `${ref} → ${row.outlet_name || `outlet #${row.outlet_id}`}: dikirim ${qtyExpected}, diterima ${qtyReceived}${notes ? ` — ${notes}` : ''}`
       });
@@ -261,6 +274,7 @@ export const receiveOutletIncoming = async (req, res) => {
        WHERE id = ?`,
       [qtyReceived, employeeId, at, photoUrl, notes, row.id]
     );
+    await syncTransferItem(conn, row, { status: 'Diterima', qtyReceived, employeeId, at, photoUrl, notes });
     await conn.commit();
     broadcastStockChanged(row.outlet_id, { kind: 'stock' });
     return res.json({
@@ -309,12 +323,15 @@ export const rejectOutletIncoming = async (req, res) => {
     }
     const { row, error } = await lockIncoming(conn, id, outletId);
     if (error) { await conn.rollback(); return res.status(error[0]).json({ success: false, message: error[1] }); }
+    const employeeId = Number(req.auth?.employeeId) || null;
+    const at = formatWibSqlDateTime();
     await conn.query(
       `UPDATE tr_outlet_incoming
        SET status = 'Ditolak', qty_received = 0, received_by = ?, received_at = ?, notes = ?
        WHERE id = ?`,
-      [Number(req.auth?.employeeId) || null, formatWibSqlDateTime(), reason, row.id]
+      [employeeId, at, reason, row.id]
     );
+    await syncTransferItem(conn, row, { status: 'Ditolak', qtyReceived: 0, employeeId, at, notes: reason });
     await conn.commit();
     broadcastStockChanged(row.outlet_id, { kind: 'incoming' });
     return res.json({ success: true, message: 'Kiriman ditolak — stok outlet tidak berubah' });
